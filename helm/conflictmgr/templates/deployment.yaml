@@ -1,0 +1,127 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deployment-{{ include "conflictmgr.ns" . }}-conflictmgr
+  namespace: {{ include "conflictmgr.ns" . }}
+  labels:
+{{ include "conflictmgr.labels" . | indent 4 }}
+spec:
+  replicas: {{ .Values.conflictmgr.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ include "conflictmgr.app" . }}
+      release: {{ .Release.Name }}
+  template:
+    metadata:
+      annotations:
+        # Uma configuração nova (p.ex. outro modo do CR) reinicia o pod.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.conflictmgr.deployId }}
+        # Definido por deploy/deploy.sh: toda instalação inicia um pod novo (imagem nova, CSVs novos).
+        conflictmgr/deploy-id: {{ . | quote }}
+        {{- end }}
+      labels:
+        app: {{ include "conflictmgr.app" . }}
+        release: {{ .Release.Name }}
+    spec:
+      hostname: conflictmgr
+      containers:
+        - name: conflictmgr
+          image: "{{ .Values.conflictmgr.image.registry }}/{{ .Values.conflictmgr.image.name }}:{{ .Values.conflictmgr.image.tag }}"
+          imagePullPolicy: {{ .Values.conflictmgr.imagePullPolicy }}
+          envFrom:
+            - configMapRef:
+                name: configmap-{{ include "conflictmgr.ns" . }}-conflictmgr-env
+            - configMapRef:
+                name: {{ .Values.conflictmgr.dbaasConfigMap }}
+          {{- if or .Values.conflictmgr.controls.cmf.intent.cycleOnly .Values.conflictmgr.evidenceTLS.secretName }}
+          env:
+            {{- if .Values.conflictmgr.controls.cmf.intent.cycleOnly }}
+            - name: IACM_CYCLE_LISTEN
+              value: {{ printf ":%v" .Values.conflictmgr.cycleTLS.port | quote }}
+            - name: IACM_CYCLE_TLS_CERT
+              value: /etc/iacm/cycle/tls.crt
+            - name: IACM_CYCLE_TLS_KEY
+              value: /etc/iacm/cycle/tls.key
+            - name: IACM_CYCLE_CLIENT_CA
+              value: /etc/iacm/cycle/client-ca.crt
+            - name: IACM_CYCLE_JOURNAL_KEY_FILE
+              value: /etc/iacm/cycle/journal-key.hex
+            - name: IACM_CYCLE_GATEWAY_URI
+              value: {{ required "conflictmgr.cycleTLS.gatewayURI is required" .Values.conflictmgr.cycleTLS.gatewayURI | quote }}
+            {{- end }}
+            {{- if .Values.conflictmgr.evidenceTLS.secretName }}
+            - name: IACM_EVIDENCE_LISTEN
+              value: {{ printf ":%v" .Values.conflictmgr.evidenceTLS.port | quote }}
+            - name: IACM_EVIDENCE_URI
+              value: {{ required "conflictmgr.evidenceTLS.observerURI is required" .Values.conflictmgr.evidenceTLS.observerURI | quote }}
+            - name: IACM_EVIDENCE_TLS_CERT
+              value: /etc/iacm/evidence/tls.crt
+            - name: IACM_EVIDENCE_TLS_KEY
+              value: /etc/iacm/evidence/tls.key
+            - name: IACM_EVIDENCE_CLIENT_CA
+              value: /etc/iacm/evidence/client-ca.crt
+            {{- end }}
+          {{- end }}
+          ports:
+            {{- if .Values.conflictmgr.controls.cmf.intent.cycleOnly }}
+            - name: cycles-https
+              containerPort: {{ .Values.conflictmgr.cycleTLS.port }}
+            {{- end }}
+            {{- if .Values.conflictmgr.evidenceTLS.secretName }}
+            - name: evidence-https
+              containerPort: {{ .Values.conflictmgr.evidenceTLS.port }}
+            {{- end }}
+            - name: http
+              containerPort: {{ .Values.conflictmgr.ports.http }}
+            - name: rmrroute
+              containerPort: {{ .Values.conflictmgr.ports.rmrRoute }}
+            - name: rmrdata
+              containerPort: {{ .Values.conflictmgr.ports.rmrData }}
+          volumeMounts:
+            {{- if .Values.conflictmgr.controls.cmf.intent.cycleOnly }}
+            - name: cycle-tls
+              mountPath: /etc/iacm/cycle
+              readOnly: true
+            {{- end }}
+            {{- if .Values.conflictmgr.evidenceTLS.secretName }}
+            - name: evidence-tls
+              mountPath: /etc/iacm/evidence
+              readOnly: true
+            {{- end }}
+            - name: config
+              mountPath: /opt/ric/config
+            - name: results
+              mountPath: {{ .Values.conflictmgr.resultsHostPath }}
+          livenessProbe:
+            httpGet:
+              path: /ric/v1/health/alive
+              port: {{ .Values.conflictmgr.ports.http }}
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /ric/v1/health/ready
+              port: {{ .Values.conflictmgr.ports.http }}
+            initialDelaySeconds: 5
+            periodSeconds: 15
+      volumes:
+        {{- if .Values.conflictmgr.controls.cmf.intent.cycleOnly }}
+        - name: cycle-tls
+          secret:
+            secretName: {{ required "conflictmgr.cycleTLS.secretName is required" .Values.conflictmgr.cycleTLS.secretName | quote }}
+        {{- end }}
+        {{- if .Values.conflictmgr.evidenceTLS.secretName }}
+        - name: evidence-tls
+          secret:
+            secretName: {{ .Values.conflictmgr.evidenceTLS.secretName | quote }}
+        {{- end }}
+        - name: config
+          configMap:
+            name: configmap-{{ include "conflictmgr.ns" . }}-conflictmgr-appconfig
+        - name: results
+          hostPath:
+            path: {{ .Values.conflictmgr.resultsHostPath }}
+            type: DirectoryOrCreate

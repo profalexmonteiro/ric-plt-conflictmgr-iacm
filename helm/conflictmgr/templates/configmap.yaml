@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: configmap-{{ include "conflictmgr.ns" . }}-conflictmgr-appconfig
+  namespace: {{ include "conflictmgr.ns" . }}
+  labels:
+{{ include "conflictmgr.labels" . | indent 4 }}
+data:
+  # Arquivo de configuração do xapp-frame para o Conflict Manager (CFG_FILE).
+  config-file.json: |
+    {
+      "name": "conflictmgr",
+      "version": {{ .Chart.Version | toJson }},
+      "messaging": {
+        "ports": [
+          {"name": "http", "container": "conflictmgr", "port": {{ .Values.conflictmgr.ports.http }}},
+          {"name": "rmrroute", "container": "conflictmgr", "port": {{ .Values.conflictmgr.ports.rmrRoute }}},
+          {"name": "rmrdata", "container": "conflictmgr", "port": {{ .Values.conflictmgr.ports.rmrData }}}
+        ]
+      },
+      "logger": {"level": {{ .Values.conflictmgr.logLevel }}},
+      "controls": {{ .Values.conflictmgr.controls | toJson }}
+    }
+  # O CM é acessado por REST e não troca mensagens RMR: tabela de rotas estática e vazia.
+  router.txt: |
+    newrt|start
+    newrt|end
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: configmap-{{ include "conflictmgr.ns" . }}-conflictmgr-env
+  namespace: {{ include "conflictmgr.ns" . }}
+  labels:
+{{ include "conflictmgr.labels" . | indent 4 }}
+data:
+  CFG_FILE: /opt/ric/config/config-file.json
+  RMR_SEED_RT: /opt/ric/config/router.txt
+  RMR_RTG_SVC: "-1"
+  RMR_SRC_ID: service-{{ include "conflictmgr.ns" . }}-conflictmgr-rmr.{{ include "conflictmgr.ns" . }}
+  PLT_NAMESPACE: {{ include "conflictmgr.ns" . | quote }}

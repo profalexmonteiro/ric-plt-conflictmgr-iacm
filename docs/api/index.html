@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Índice · Conflict Manager · documentação de referência</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a href="index.html">Conflict Manager · documentação de referência</a></header>
+<main>
+<h1>Conflict Manager — documentação de referência</h1>
+<p>Referência gerada a partir dos comentários do código. Para a visão geral, a API REST, os arquivos CSV e a implantação, veja o README.md do repositório.</p>
+<p>Módulo <code>conflict-manager</code>. Para regenerar: <code>docs/generate_docs.sh</code>.</p>
+<table>
+<tr><th>Pacote</th><th>Resumo</th></tr>
+<tr><td><a href="cmf.html">conflict-manager/cmf</a></td><td>Package cmf implementa o Conflict Mitigation Framework (CMF), o componente CM (Conflict Management) da Near-RT RIC descrito por C. Adamczyk e A. Kliks, &#34;Conflict Mitigation Framework and Conflict Detection in O-RAN Near-RT RIC&#34;, IEEE Communications Magazine, dez. 2023 (DOI 10.1109/MCOM.018.2200752).</td></tr>
+<tr><td><a href="config.html">conflict-manager/config</a></td><td>Package config lê a configuração do Conflict Manager, que fica na seção &#34;controls&#34; do arquivo de configuração do xapp-frame (ver config/config-file.json e helm/conflictmgr/values.yaml).</td></tr>
+<tr><td><a href="constants.html">conflict-manager/constants</a></td><td>Package constants reúne as constantes compartilhadas pelos pacotes do Conflict Manager: as rotas da API REST, os tipos de recurso das requisições de E2 guidance (herdadas da Fase 1 do Conflict Manager da O-RAN SC) e o controlTimespan padrão dessas requisições.</td></tr>
+<tr><td><a href="csvresults.html">conflict-manager/csvresults</a></td><td>Package csvresults grava os arquivos CSV de resultados da avaliação do CMF de Adamczyk &amp; Kliks, exatamente no layout do diretório &#34;simulation_results&#34; do repositório suplementar (https://github.com/czezy/O-RAN_CMF_CM2023):</td></tr>
+<tr><td><a href="main.html">conflict-manager/main</a></td><td>Comando conflictmgr: o Conflict Manager, componente CM da Near-RT RIC.</td></tr>
+<tr><td><a href="procedures.html">conflict-manager/procedures</a></td><td>Package procedures expõe a API REST do Conflict Manager (componente CM da Near-RT RIC). As rotas são registradas no servidor HTTP do xapp-frame (porta 8080, Service service-ricplt-conflictmgr-http.ricplt):</td></tr>
+<tr><td><a href="sdlstore.html">conflict-manager/sdlstore</a></td><td>Package sdlstore implementa o banco de dados do CMF ([cmf.Database]) sobre a Shared Data Layer (SDL) da Near-RT RIC, isto é, sobre o Redis do dbaas.</td></tr>
+</table>
+
+</main>
+<footer>Gerado a partir dos comentários do código. Não edite à mão: rode o gerador de novo.</footer>
+</body>
+</html>

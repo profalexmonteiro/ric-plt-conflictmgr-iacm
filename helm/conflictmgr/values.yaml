@@ -1,0 +1,103 @@
+# Conflict Manager da plataforma Near-RT RIC (namespace ricplt), instalado como os
+# componentes de plataforma do ric-dep (release r4-conflictmgr). deploy/deploy.sh executa:
+#   helm upgrade --install r4-conflictmgr helm/conflictmgr -n ricplt \
+#     --set conflictmgr.controls.cmf.mode=intent_aware_origin_cmf --set 'conflictmgr.controls.cmf.priority={MRO,MLB}'
+# conflictmgr.controls é a seção "controls" da configuração (ver README.md).
+# Rode uma única réplica: a detecção é serializada dentro do processo.
+# resultsHostPath: diretório do nó montado no mesmo caminho; deve ser igual a controls.results.directory.
+conflictmgr:
+  image:
+    registry: 127.0.0.1:5001
+    name: conflictmgr
+    tag: 1.0.0
+  imagePullPolicy: Always
+  replicaCount: 1
+  ports:
+    http: 8080
+    rmrData: 4560
+    rmrRoute: 4561
+  dbaasConfigMap: configmap-ricplt-dbaas-appconfig
+  cycleTLS:
+    secretName: ""
+    gatewayURI: ""
+    port: 8443
+  evidenceTLS:
+    secretName: ""
+    observerURI: ""
+    port: 8444
+  resultsHostPath: /var/lib/conflictmgr/results
+  logLevel: 3
+  # Anotação do pod; deploy/deploy.sh define um valor novo a cada execução para reiniciar o pod uma vez.
+  deployId: ""
+  controls:
+    db:
+      backend: sdl
+      namespace: conflictmgr
+    cmf:
+      mode: intent_aware_origin_cmf
+      intent:
+        cycleOnly: false
+        policies: []
+      priority:
+      - MRO
+      - MLB
+      defaultControlTimespanMs: 500
+      maxClockSkewMs: 60000
+      historySize: 256
+      parameterGroups:
+      - groupName: CellAffectQoS
+        parameters:
+        - changeTarget: Cell
+          parameterName: TxPower
+        - changeTarget: Cell
+          parameterName: ElectricalTilt
+      - groupName: CellAffectHandoverBoundary
+        parameters:
+        - changeTarget: Cell
+          parameterName: ElectricalTilt
+        - changeTarget: Cell
+          parameterName: HOMeasurementOffset
+        - changeTarget: Cell
+          parameterName: TxPower
+        - changeTarget: Cell
+          parameterName: HOHysteresis
+        - changeTarget: Cell
+          parameterName: HOTimeToTrigger
+    results:
+      enabled: true
+      directory: /var/lib/conflictmgr/results
+      xapps:
+      - MRO
+      - MLB
+      usersPerBS: 20
+      cells:
+      - '1'
+      - '2'
+      - '3'
+      - '4'
+      - '5'
+      - '6'
+      - '7'
+      - '8'
+      - '9'
+      - '10'
+      - '11'
+      - '12'
+      - '13'
+      - '14'
+      - '15'
+      - '16'
+      - '17'
+      - '18'
+      - '19'
+      sampling: report
+      # Trilha de auditoria do Intent-Aware: verdict_*.csv (todo veredito do CR
+      # Agent) e signal_*.csv (todo sinal do CMF), base das métricas de segurança
+      # calculadas por compute_results.py.
+      audit: true
+      sampleIntervalMs: 1000
+      pingPongPeriodMs: 10000
+      initial:
+        cio: 0.0
+        hyst: 1.0
+        ttt: 0.08

@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pacote Go procedures · Conflict Manager · documentação de referência</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a href="index.html">Conflict Manager · documentação de referência</a></header>
+<main>
+<h1>Pacote procedures</h1>
+<p><code>import &quot;conflict-manager/procedures&quot;</code> — diretório <code>ric-plt-conflictmgr/procedures</code></p>
+<nav class="toc"><strong>Sumário:</strong> <a href="#visao-geral">Visão geral</a> · <a href="#badRequest">badRequest</a> · <a href="#decode">decode</a> · <a href="#decodeLimit">decodeLimit</a> · <a href="#isJSONArray">isJSONArray</a> · <a href="#parseEvents">parseEvents</a> · <a href="#parseParameterGroups">parseParameterGroups</a> · <a href="#writeJSON">writeJSON</a> · <a href="#API">API</a> · <a href="#E2GuidanceRequest">E2GuidanceRequest</a> · <a href="#E2GuidanceResponse">E2GuidanceResponse</a> · <a href="#Logger">Logger</a> · <a href="#RouteRegistrar">RouteRegistrar</a> · <a href="#errorBody">errorBody</a> · <a href="#evaluateRequest">evaluateRequest</a></nav>
+<h2 id="visao-geral">Visão geral</h2>
+<p>Package procedures expõe a API REST do Conflict Manager (componente CM da
+Near-RT RIC). As rotas são registradas no servidor HTTP do xapp-frame (porta
+8080, Service service-ricplt-conflictmgr-http.ricplt):
+<pre>POST /ric/v1/cmf/control          mensagem de controle no formato do CMF (DCD1/ICD1)
+POST /ric/v1/cmf/evaluate         idem, aceitando também o pedido legado
+                                  {source, cellId, parameterId, value} dos xApps NORI
+POST /ric/v1/cmf/pmdata           dados de PM enviados pelos nós da RAN (ImCD1)
+GET  /ric/v1/cmf/parametergroups  definições de Parameter Group (formato ICD3)
+PUT  /ric/v1/cmf/parametergroups  substitui as definições (lista de grupos ou tabela ICD3)
+GET  /ric/v1/cmf/conflicts        sinais de conflito recentes (DCD5 / ICD7 / ImCD9)
+GET  /ric/v1/cmf/tables/&lt;tabela&gt;  visão FetchAll de uma tabela do CMF
+POST /ric/v1/conflictmgr/e2guidance  requisição de E2 guidance da Fase 1 (e2guidance.go)
+</pre>
+<p>Arquivos CSV de resultados (results.go), quando habilitados:
+<pre>GET  /ric/v1/cmf/results          execução atual: diretório, arquivos, linhas
+POST /ric/v1/cmf/results/events   eventos de handover / RLF / bloqueio de chamada
+POST /ric/v1/cmf/results/samples  disponibilidade por BS e satisfação dos usuários
+POST /ric/v1/cmf/results/restart  fecha os arquivos e inicia uma nova execução
+</pre>
+<p>O fluxo de controle do artigo é &quot;toda mensagem de controle da RAN passa pelo
+componente CM, que a deixa entrar em vigor ou a bloqueia&quot;: a resposta de
+/control e /evaluate é o veredito do CR Agent ({&quot;allowed&quot;: ...}).
+<p>Toda requisição tem o corpo limitado (http.MaxBytesReader) e é validada;
+entrada inválida gera HTTP 400 e erros internos geram HTTP 500 sem detalhes
+(o detalhe vai para o log).
+<h2 id="valores-1">Constantes</h2>
+<a id="maxResultsBodyBytes"></a><a id="maxEventsPerRequest"></a><pre><code class="go">const (
+	maxResultsBodyBytes = 4 &lt;&lt; 20 // 4 MiB: um lote grande de eventos
+	maxEventsPerRequest = 20000
+)</code></pre>
+<a id="maxBodyBytes"></a><pre><code class="go">const maxBodyBytes = 64 &lt;&lt; 10</code></pre>
+<p>maxBodyBytes limita o corpo de cada requisição (64 KiB).
+<a id="maxGuidanceParams"></a><pre><code class="go">const maxGuidanceParams = 64</code></pre>
+<p>maxGuidanceParams limita os parâmetros de uma requisição.
+<h2 id="valores-2">Variáveis</h2>
+<a id="errBadRequest"></a><pre><code class="go">var errBadRequest = errors.New(&#34;bad request&#34;)</code></pre>
+<p>errBadRequest marca erros de decodificação da requisição (HTTP 400).
+<a id="legacyParameterNames"></a><pre><code class="go">var legacyParameterNames = map[int64]string{
+	1: &#34;HOMeasurementOffset&#34;,
+	2: &#34;HOHysteresis&#34;,
+	3: &#34;HOTimeToTrigger&#34;,
+}</code></pre>
+<p>legacyParameterNames converte os ids de parâmetro da RAN usados pelos xApps
+NORI (convenção de RicControlCallback() em nori-cmf.cc) em nomes do CMF.
+<h2 id="funcoes">Funções</h2>
+<h3 id="badRequest">func badRequest</h3>
+<pre><code class="go">func badRequest(err error) error</code></pre>
+<p>badRequest embrulha um erro de decodificação como errBadRequest.
+<h3 id="decode">func decode</h3>
+<pre><code class="go">func decode(w http.ResponseWriter, r *http.Request, v interface{}) error</code></pre>
+<p>decode lê um único valor JSON do corpo, limitado a maxBodyBytes.
+<h3 id="decodeLimit">func decodeLimit</h3>
+<pre><code class="go">func decodeLimit(w http.ResponseWriter, r *http.Request, v interface{}, limit int64) error</code></pre>
+<p>decodeLimit lê um único valor JSON do corpo, limitado a limit bytes; dados
+depois do valor são erro.
+<h3 id="isJSONArray">func isJSONArray</h3>
+<pre><code class="go">func isJSONArray(raw json.RawMessage) bool</code></pre>
+<p>isJSONArray informa se o JSON bruto começa com &quot;[&quot;.
+<h3 id="parseEvents">func parseEvents</h3>
+<pre><code class="go">func parseEvents(raw json.RawMessage) ([]csvresults.Event, error)</code></pre>
+<p>parseEvents aceita três formas de corpo: uma lista de eventos,
+{&quot;events&quot;: [...]} ou um único evento. Lotes acima de maxEventsPerRequest
+são recusados.
+<h3 id="parseParameterGroups">func parseParameterGroups</h3>
+<pre><code class="go">func parseParameterGroups(raw json.RawMessage) ([]cmf.ParameterGroup, error)</code></pre>
+<p>parseParameterGroups aceita uma lista de grupos ([{&quot;groupName&quot;: ...}]) ou a
+tabela no formato de ICD3 ({&quot;records&quot;: [{&quot;content&quot;: {...}}]}).
+<h3 id="writeJSON">func writeJSON</h3>
+<pre><code class="go">func writeJSON(w http.ResponseWriter, code int, v interface{})</code></pre>
+<p>writeJSON responde com o código HTTP e v codificado em JSON.
+<h2 id="tipos">Tipos</h2>
+<h3 id="API">type API</h3>
+<pre><code class="go">type API struct {
+	FW  *cmf.Framework
+	Log Logger
+	// GuidanceTimespanMs é o controlTimespan das requisições de E2 guidance da
+	// Fase 1 (controls.stateDuration).
+	GuidanceTimespanMs int64
+	// Results, quando não é nil, grava os arquivos CSV de resultados: as
+	// decisões permitidas aqui formam as colunas cio / hyst / ttt.
+	Results *csvresults.Recorder
+}</code></pre>
+<p>API atende a interface REST.
+<h4 id="API.E2Guidance">func API.E2Guidance</h4>
+<pre><code class="go">func (a *API) E2Guidance(req E2GuidanceRequest) (E2GuidanceResponse, error)</code></pre>
+<p>E2Guidance avalia uma requisição da Fase 1: cada parâmetro de ParamList é
+submetido ao CMF como uma mensagem de controle, e os que forem bloqueados ou
+tiverem conflito entram em ConflictingRanParamList.
+<h4 id="API.Register">func API.Register</h4>
+<pre><code class="go">func (a *API) Register(r RouteRegistrar)</code></pre>
+<p>Register instala todas as rotas. As rotas de resultados só existem quando
+Results não é nil.
+<h4 id="API.fail">func API.fail</h4>
+<pre><code class="go">func (a *API) fail(w http.ResponseWriter, err error)</code></pre>
+<p>fail responde a um erro: 400 com a mensagem para entrada inválida, 500 com
+&quot;internal error&quot; (e o detalhe no log) para os demais.
+<h4 id="API.guidanceMessage">func API.guidanceMessage</h4>
+<pre><code class="go">func (a *API) guidanceMessage(req E2GuidanceRequest) (cmf.ControlMessage, error)</code></pre>
+<p>guidanceMessage monta a mensagem de controle comum a todos os parâmetros da
+requisição: origem, comando, timespan e alvo (UE ou célula).
+<h4 id="API.handleConflicts">func API.handleConflicts</h4>
+<pre><code class="go">func (a *API) handleConflicts(w http.ResponseWriter, r *http.Request)</code></pre>
+<p>handleConflicts devolve os sinais de conflito recentes ([] se não houver).
+<h4 id="API.handleControl">func API.handleControl</h4>
+<pre><code class="go">func (a *API) handleControl(w http.ResponseWriter, r *http.Request)</code></pre>
+<p>handleControl atende /control e /evaluate: avalia a decisão no CMF e
+responde com o veredito. Uma decisão permitida sobre uma célula atualiza os
+parâmetros em vigor dos CSVs de resultados.
+<h4 id="API.handleE2Guidance">func API.handleE2Guidance</h4>
+<pre><code class="go">func (a *API) handleE2Guidance(w http.ResponseWriter, r *http.Request)</code></pre>
+<p>handleE2Guidance decodifica a requisição e responde com a avaliação.
+<h4 id="API.handleGetGroups">func API.handleGetGroups</h4>
+<pre><code class="go">func (a *API) handleGetGroups(w http.ResponseWriter, r *http.Request)</code></pre>
+<p>handleGetGroups devolve a tabela ParameterGroups.
+<h4 id="API.handlePMData">func API.handlePMData</h4>
+<pre><code class="go">func (a *API) handlePMData(w http.ResponseWriter, r *http.Request)</code></pre>
+<p>handlePMData atende /pmdata e responde {&quot;conflicts&quot;: [ImCD9...]}.
+<h4 id="API.handlePutGroups">func API.handlePutGroups</h4>
+<pre><code class="go">func (a *API) handlePutGroups(w http.ResponseWriter, r *http.Request)</code></pre>
+<p>handlePutGroups substitui as definições de PG e devolve a tabela nova.
+<h4 id="API.handleResultsEvents">func API.handleResultsEvents</h4>
+<pre><code class="go">func (a *API) handleResultsEvents(w http.ResponseWriter, r *http.Request)</code></pre>
+<p>handleResultsEvents grava um lote de eventos. O lote é validado inteiro
+antes de qualquer escrita.
+<h4 id="API.handleResultsInfo">func API.handleResultsInfo</h4>
+<pre><code class="go">func (a *API) handleResultsInfo(w http.ResponseWriter, r *http.Request)</code></pre>
+<p>handleResultsInfo descreve a execução atual (diretório, arquivos, linhas).
+<h4 id="API.handleResultsRestart">func API.handleResultsRestart</h4>
+<pre><code class="go">func (a *API) handleResultsRestart(w http.ResponseWriter, r *http.Request)</code></pre>
+<p>handleResultsRestart fecha os arquivos atuais e abre uma nova execução.
+<h4 id="API.handleResultsSample">func API.handleResultsSample</h4>
+<pre><code class="go">func (a *API) handleResultsSample(w http.ResponseWriter, r *http.Request)</code></pre>
+<p>handleResultsSample grava uma amostra de disponibilidade e satisfação.
+<h4 id="API.handleTable">func API.handleTable</h4>
+<pre><code class="go">func (a *API) handleTable(w http.ResponseWriter, r *http.Request, table string)</code></pre>
+<p>handleTable devolve a visão FetchAll de uma tabela.
+<h4 id="API.logVerdict">func API.logVerdict</h4>
+<pre><code class="go">func (a *API) logVerdict(msg cmf.ControlMessage, v cmf.Verdict)</code></pre>
+<p>logVerdict registra em log as decisões que tiveram conflito.
+<h4 id="API.registerResults">func API.registerResults</h4>
+<pre><code class="go">func (a *API) registerResults(r RouteRegistrar)</code></pre>
+<p>registerResults instala as rotas dos arquivos de resultados.
+<h3 id="E2GuidanceRequest">type E2GuidanceRequest</h3>
+<pre><code class="go">type E2GuidanceRequest struct {
+	TransactionID uint64   `json:&#34;transactionID&#34;`
+	ResourceType  uint64   `json:&#34;resourceType&#34;` // constants.ResourceUE ou constants.ResourceCell
+	ResourceID    uint64   `json:&#34;resourceID&#34;`
+	ParamList     []uint64 `json:&#34;paramList&#34;` // ids dos parâmetros da RAN
+	Source        string   `json:&#34;source,omitempty&#34;`
+}</code></pre>
+<p>E2GuidanceRequest reproduz o E2GuidanceReq da Fase 1.
+<h3 id="E2GuidanceResponse">type E2GuidanceResponse</h3>
+<pre><code class="go">type E2GuidanceResponse struct {
+	TransactionID           uint64   `json:&#34;transactionID&#34;`
+	IsRequestConflicting    bool     `json:&#34;isRequestConflicting&#34;`
+	ConflictingRanParamList []uint64 `json:&#34;conflictingRanParamList&#34;`
+	Cause                   string   `json:&#34;cause&#34;`
+}</code></pre>
+<p>E2GuidanceResponse reproduz o E2GuidanceResp da Fase 1.
+<h3 id="Logger">type Logger</h3>
+<pre><code class="go">type Logger interface {
+	Info(pattern string, args ...interface{})
+	Debug(pattern string, args ...interface{})
+	Warn(pattern string, args ...interface{})
+	Error(pattern string, args ...interface{})
+}</code></pre>
+<p>Logger é o subconjunto do logger do xapp-frame usado aqui.
+<h3 id="RouteRegistrar">type RouteRegistrar</h3>
+<pre><code class="go">type RouteRegistrar func(path string, h http.HandlerFunc, method string)</code></pre>
+<p>RouteRegistrar registra uma rota HTTP (xapp.Resource.InjectRoute no
+xapp-frame; um mapa nos testes).
+<h3 id="errorBody">type errorBody</h3>
+<pre><code class="go">type errorBody struct {
+	Allowed bool   `json:&#34;allowed&#34;`
+	Error   string `json:&#34;error&#34;`
+}</code></pre>
+<p>errorBody é o corpo das respostas de erro. Allowed é sempre false, para um
+xApp que só lê &quot;allowed&quot; nunca tomar um erro como permissão.
+<h3 id="evaluateRequest">type evaluateRequest</h3>
+<pre><code class="go">type evaluateRequest struct {
+	cmf.ControlMessage
+	CellID      *json.Number `json:&#34;cellId,omitempty&#34;`
+	ParameterID *json.Number `json:&#34;parameterId,omitempty&#34;`
+	Value       *json.Number `json:&#34;value,omitempty&#34;`
+}</code></pre>
+<p>evaluateRequest aceita tanto a mensagem de controle do CMF quanto o pedido
+legado {source, cellId, parameterId, value}; os campos do CMF, quando
+presentes, têm precedência.
+<h4 id="evaluateRequest.toControlMessage">func evaluateRequest.toControlMessage</h4>
+<pre><code class="go">func (e evaluateRequest) toControlMessage() (cmf.ControlMessage, error)</code></pre>
+<p>toControlMessage completa a mensagem do CMF com os campos legados. Um
+parameterId sem nome conhecido vira &quot;RANParameter-&lt;id&gt;&quot;.
+<hr><p class="files">Arquivos: <code>doc.go, e2guidance.go, handlers.go, results.go</code></p>
+
+</main>
+<footer>Gerado a partir dos comentários do código. Não edite à mão: rode o gerador de novo.</footer>
+</body>
+</html>

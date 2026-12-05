@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pacote Go sdlstore · Conflict Manager · documentação de referência</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a href="index.html">Conflict Manager · documentação de referência</a></header>
+<main>
+<h1>Pacote sdlstore</h1>
+<p><code>import &quot;conflict-manager/sdlstore&quot;</code> — diretório <code>ric-plt-conflictmgr/sdlstore</code></p>
+<nav class="toc"><strong>Sumário:</strong> <a href="#visao-geral">Visão geral</a> · <a href="#jsonBytes">jsonBytes</a> · <a href="#Database">Database</a> · <a href="#KV">KV</a></nav>
+<h2 id="visao-geral">Visão geral</h2>
+<p>Package sdlstore implementa o banco de dados do CMF (<a href="cmf.html#Database">cmf.Database</a>) sobre a
+Shared Data Layer (SDL) da Near-RT RIC, isto é, sobre o Redis do dbaas.
+<p>Cada tabela do CMF fica no seu próprio namespace SDL, &quot;&lt;prefixo&gt;.&lt;tabela&gt;&quot;
+(por exemplo &quot;conflictmgr.RecentlyChangedParameters&quot;), com uma chave por
+recordId e o conteúdo do registro, em JSON, como valor.
+<p>A interface <a href="#KV">KV</a> é satisfeita pelo *xapp.SDLStorage do xapp-frame; por isso
+este pacote não precisa de cgo nem de RMR e pode ser testado com um KV em
+memória.
+<h2 id="valores-1">Constantes</h2>
+<a id="defaultPrefix"></a><pre><code class="go">const defaultPrefix = &#34;conflictmgr&#34;</code></pre>
+<p>defaultPrefix é o prefixo de namespace usado quando nenhum é informado.
+<h2 id="funcoes">Funções</h2>
+<h3 id="jsonBytes">func jsonBytes</h3>
+<pre><code class="go">func jsonBytes(ns, key string, v interface{}) ([]byte, error)</code></pre>
+<p>jsonBytes extrai o JSON de um valor lido do SDL (string ou []byte) e
+confere que ele é válido.
+<h2 id="tipos">Tipos</h2>
+<h3 id="Database">type Database</h3>
+<pre><code class="go">type Database struct {
+	kv     KV
+	prefix string
+}</code></pre>
+<p>Database implementa <a href="cmf.html#Database">cmf.Database</a> sobre o SDL.
+<h4 id="New">func New</h4>
+<pre><code class="go">func New(kv KV, prefix string) *Database</code></pre>
+<p>New devolve um Database que usa os namespaces &quot;&lt;prefix&gt;.&lt;tabela&gt;&quot;. Um prefixo
+vazio vira &quot;conflictmgr&quot;.
+<h4 id="Database.FetchAll">func Database.FetchAll</h4>
+<pre><code class="go">func (d *Database) FetchAll(table string) ([]cmf.Record, error)</code></pre>
+<p>FetchAll implementa <a href="cmf.html#Database">cmf.Database</a>: lê todas as chaves do namespace e os
+valores numa única leitura múltipla (MRead). Chaves apagadas entre as duas
+leituras são ignoradas; valores de tipo inesperado ou JSON inválido são erro.
+<h4 id="Database.Remove">func Database.Remove</h4>
+<pre><code class="go">func (d *Database) Remove(table string, recordIDs ...string) error</code></pre>
+<p>Remove implementa <a href="cmf.html#Database">cmf.Database</a>. Sem ids, não acessa o SDL.
+<h4 id="Database.Store">func Database.Store</h4>
+<pre><code class="go">func (d *Database) Store(table, recordID string, content json.RawMessage) error</code></pre>
+<p>Store implementa <a href="cmf.html#Database">cmf.Database</a>. O conteúdo é gravado como string JSON.
+<h4 id="Database.namespace">func Database.namespace</h4>
+<pre><code class="go">func (d *Database) namespace(table string) string</code></pre>
+<p>namespace devolve o namespace SDL de uma tabela.
+<h3 id="KV">type KV</h3>
+<pre><code class="go">type KV interface {
+	Store(namespace string, key string, value interface{}) error
+	MRead(namespace string, keys []string) (map[string]interface{}, error)
+	ReadAllKeys(namespace string) ([]string, error)
+	Delete(namespace string, keys []string) error
+}</code></pre>
+<p>KV é o subconjunto de xapp.SDLStorage usado aqui.
+<hr><p class="files">Arquivos: <code>sdlstore.go</code></p>
+
+</main>
+<footer>Gerado a partir dos comentários do código. Não edite à mão: rode o gerador de novo.</footer>
+</body>
+</html>

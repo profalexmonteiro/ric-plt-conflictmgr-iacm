@@ -1,0 +1,20 @@
+:root { color-scheme: light dark; --fg:#1d1f23; --bg:#fff; --mut:#5c6370; --line:#d8dce3; --code:#f4f5f7; --link:#0b5cad; }
+@media (prefers-color-scheme: dark) { :root { --fg:#e3e5e8; --bg:#16181c; --mut:#9aa0aa; --line:#30343b; --code:#1f2228; --link:#6cb0f5; } }
+* { box-sizing: border-box; }
+body { margin:0; font:16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--fg); background:var(--bg); }
+header, footer { padding:.75rem 1.5rem; border-bottom:1px solid var(--line); font-size:.9rem; }
+footer { border-top:1px solid var(--line); border-bottom:0; color:var(--mut); }
+header a { color:var(--fg); font-weight:600; text-decoration:none; }
+main { max-width:60rem; margin:0 auto; padding:1rem 1.5rem 3rem; }
+h1 { font-size:1.8rem; margin:1.5rem 0 .5rem; }
+h2 { font-size:1.35rem; margin:2.2rem 0 .6rem; padding-bottom:.25rem; border-bottom:1px solid var(--line); }
+h3 { font-size:1.1rem; margin:1.8rem 0 .4rem; }
+h4 { font-size:1rem; margin:1.4rem 0 .3rem; }
+a { color:var(--link); }
+code { font:.88em/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:var(--code); padding:.1em .3em; border-radius:4px; }
+pre { background:var(--code); padding:.8rem 1rem; border-radius:6px; overflow-x:auto; }
+pre code { padding:0; background:none; }
+table { border-collapse:collapse; width:100%; margin:1rem 0; font-size:.93rem; }
+th, td { border:1px solid var(--line); padding:.35rem .6rem; text-align:left; vertical-align:top; }
+nav.toc { font-size:.9rem; color:var(--mut); margin:.5rem 0 1rem; }
+.files { color:var(--mut); font-size:.9rem; }

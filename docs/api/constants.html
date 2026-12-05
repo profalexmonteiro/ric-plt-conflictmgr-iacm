@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pacote Go constants · Conflict Manager · documentação de referência</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a href="index.html">Conflict Manager · documentação de referência</a></header>
+<main>
+<h1>Pacote constants</h1>
+<p><code>import &quot;conflict-manager/constants&quot;</code> — diretório <code>ric-plt-conflictmgr/constants</code></p>
+<nav class="toc"><strong>Sumário:</strong> <a href="#visao-geral">Visão geral</a></nav>
+<h2 id="visao-geral">Visão geral</h2>
+<p>Package constants reúne as constantes compartilhadas pelos pacotes do
+Conflict Manager: as rotas da API REST, os tipos de recurso das requisições
+de E2 guidance (herdadas da Fase 1 do Conflict Manager da O-RAN SC) e o
+controlTimespan padrão dessas requisições.
+<h2 id="valores-1">Constantes</h2>
+<a id="ResourceUE"></a><a id="ResourceCell"></a><a id="ResourceSlice"></a><a id="ResourceE2"></a><a id="ResourceMisc"></a><pre><code class="go">const (
+	ResourceUE uint64 = iota
+	ResourceCell
+	ResourceSlice
+	ResourceE2
+	ResourceMisc
+)</code></pre>
+<p>Tipos de recurso das requisições de E2 guidance da Fase 1 (campo
+resourceType). Só UE e célula são alvos de controle do CMF.
+<a id="URLControl"></a><a id="URLEvaluate"></a><a id="URLPMData"></a><a id="URLParameterGroups"></a><a id="URLConflicts"></a><a id="URLTables"></a><a id="URLE2Guidance"></a><a id="URLResults"></a><a id="URLResultsEvents"></a><a id="URLResultsSamples"></a><a id="URLResultsRestart"></a><pre><code class="go">const (
+	URLControl         = &#34;/ric/v1/cmf/control&#34;         // POST: mensagem de controle no formato do CMF
+	URLEvaluate        = &#34;/ric/v1/cmf/evaluate&#34;        // POST: idem, aceita também o formato legado dos xApps NORI
+	URLPMData          = &#34;/ric/v1/cmf/pmdata&#34;          // POST: dados de PM (ImCD1)
+	URLParameterGroups = &#34;/ric/v1/cmf/parametergroups&#34; // GET/PUT: definições de Parameter Group
+	URLConflicts       = &#34;/ric/v1/cmf/conflicts&#34;       // GET: sinais de conflito recentes
+	URLTables          = &#34;/ric/v1/cmf/tables/&#34;         // GET: visão FetchAll de uma tabela (sufixo = nome)
+	URLE2Guidance      = &#34;/ric/v1/conflictmgr/e2guidance&#34;
+
+	// Arquivos CSV de resultados (pacote csvresults).
+	URLResults        = &#34;/ric/v1/cmf/results&#34;         // GET: execução atual
+	URLResultsEvents  = &#34;/ric/v1/cmf/results/events&#34;  // POST: eventos da RAN
+	URLResultsSamples = &#34;/ric/v1/cmf/results/samples&#34; // POST: amostras por BS
+	URLResultsRestart = &#34;/ric/v1/cmf/results/restart&#34; // POST: nova execução
+)</code></pre>
+<p>Rotas REST do Conflict Manager (ver o pacote procedures).
+<a id="DefaultStateDurationMs"></a><pre><code class="go">const DefaultStateDurationMs = 5000</code></pre>
+<p>DefaultStateDurationMs é o controlTimespan padrão, em milissegundos, das
+requisições de E2 guidance da Fase 1 (controls.stateDuration).
+<hr><p class="files">Arquivos: <code>constants.go</code></p>
+
+</main>
+<footer>Gerado a partir dos comentários do código. Não edite à mão: rode o gerador de novo.</footer>
+</body>
+</html>

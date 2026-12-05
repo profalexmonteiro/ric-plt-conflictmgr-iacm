@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pacote Go config · Conflict Manager · documentação de referência</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a href="index.html">Conflict Manager · documentação de referência</a></header>
+<main>
+<h1>Pacote config</h1>
+<p><code>import &quot;conflict-manager/config&quot;</code> — diretório <code>ric-plt-conflictmgr/config</code></p>
+<nav class="toc"><strong>Sumário:</strong> <a href="#visao-geral">Visão geral</a> · <a href="#normalizeMaps">normalizeMaps</a> · <a href="#override">override</a> · <a href="#overrideMs">overrideMs</a> · <a href="#CMF">CMF</a> · <a href="#Controls">Controls</a> · <a href="#DBConfig">DBConfig</a> · <a href="#ImCD">ImCD</a> · <a href="#InitialParameters">InitialParameters</a> · <a href="#PMon">PMon</a> · <a href="#Results">Results</a></nav>
+<h2 id="visao-geral">Visão geral</h2>
+<p>Package config lê a configuração do Conflict Manager, que fica na seção
+&quot;controls&quot; do arquivo de configuração do xapp-frame (ver
+config/config-file.json e helm/conflictmgr/values.yaml).
+<p>O parser usa só a biblioteca padrão. O xapp-frame (viper) converte todas as
+chaves para minúsculas e o encoding/json compara nomes de campo sem
+diferenciar maiúsculas, por isso o mapa &quot;controls&quot; é convertido via JSON.
+<p>Campos omitidos no arquivo ficam nil e mantêm os valores padrão de
+<a href="cmf.html#DefaultConfig">cmf.DefaultConfig</a> e <a href="csvresults.html#DefaultConfig">csvresults.DefaultConfig</a>: a configuração só precisa
+trazer o que muda.
+<h2 id="valores-1">Constantes</h2>
+<a id="BackendSDL"></a><a id="BackendMemory"></a><a id="defaultNamespace"></a><pre><code class="go">const (
+	BackendSDL    = &#34;sdl&#34;    // banco da Near-RT RIC via SDL (produção)
+	BackendMemory = &#34;memory&#34; // memória do processo (testes, sem RIC)
+
+	defaultNamespace = &#34;conflictmgr&#34; // prefixo dos namespaces SDL
+)</code></pre>
+<p>Backends do banco de dados do CMF.
+<h2 id="funcoes">Funções</h2>
+<h3 id="normalizeMaps">func normalizeMaps</h3>
+<pre><code class="go">func normalizeMaps(v interface{}) interface{}</code></pre>
+<p>normalizeMaps converte map[interface{}]interface{} (como o YAML produz) em
+map[string]interface{}, recursivamente, para o valor poder ser codificado
+em JSON.
+<h3 id="override">func override</h3>
+<pre><code class="go">func override[T any](dst *T, src *T)</code></pre>
+<p>override copia *src para *dst quando o campo foi informado (src != nil).
+<h3 id="overrideMs">func overrideMs</h3>
+<pre><code class="go">func overrideMs(dst *time.Duration, src *int64)</code></pre>
+<p>overrideMs copia uma duração informada em milissegundos.
+<h2 id="tipos">Tipos</h2>
+<h3 id="CMF">type CMF</h3>
+<pre><code class="go">type CMF struct {
+	Mode                     *string              `json:&#34;mode&#34;`
+	Priority                 []string             `json:&#34;priority&#34;`
+	DefaultControlTimespanMs *int64               `json:&#34;defaultControlTimespanMs&#34;`
+	MaxClockSkewMs           *int64               `json:&#34;maxClockSkewMs&#34;`
+	ImplicitPenaltyMs        *int64               `json:&#34;implicitPenaltyMs&#34;`
+	HistorySize              *int                 `json:&#34;historySize&#34;`
+	ImCD                     ImCD                 `json:&#34;imcd&#34;`
+	PMon                     PMon                 `json:&#34;pmon&#34;`
+	ParameterGroups          []cmf.ParameterGroup `json:&#34;parameterGroups&#34;`
+}</code></pre>
+<p>CMF configura o Conflict Mitigation Framework. Campos omitidos mantêm os
+padrões de cmf.DefaultConfig().
+<h3 id="Controls">type Controls</h3>
+<pre><code class="go">type Controls struct {
+	// StateDuration é o controlTimespan, em ms, das requisições de E2 guidance
+	// da Fase 1 (-1 ou 0: constants.DefaultStateDurationMs).
+	StateDuration int64    `json:&#34;stateDuration&#34;`
+	DB            DBConfig `json:&#34;db&#34;`
+	CMF           CMF      `json:&#34;cmf&#34;`
+	Results       Results  `json:&#34;results&#34;`
+}</code></pre>
+<p>Controls é a seção &quot;controls&quot; do arquivo de configuração.
+<h4 id="Parse">func Parse</h4>
+<pre><code class="go">func Parse(raw interface{}) (Controls, error)</code></pre>
+<p>Parse decodifica a seção &quot;controls&quot; (como devolvida por
+xapp.Config.Get(&quot;controls&quot;)) e aplica os padrões de StateDuration e do
+banco. Um backend diferente de &quot;sdl&quot; ou &quot;memory&quot; é erro.
+<h4 id="Controls.FrameworkConfig">func Controls.FrameworkConfig</h4>
+<pre><code class="go">func (c Controls) FrameworkConfig() cmf.Config</code></pre>
+<p>FrameworkConfig monta a configuração do CMF a partir de cmf.DefaultConfig().
+<h4 id="Controls.ResultsConfig">func Controls.ResultsConfig</h4>
+<pre><code class="go">func (c Controls) ResultsConfig(fw cmf.Config) (cfg csvresults.Config, enabled bool)</code></pre>
+<p>ResultsConfig monta a configuração de csvresults e informa se os arquivos
+devem ser gravados. Os nomes do cenário seguem o modo do CR Agent de fw
+(ver csvresults.ScenarioNames), salvo se scenario/tag forem informados.
+<h3 id="DBConfig">type DBConfig</h3>
+<pre><code class="go">type DBConfig struct {
+	// Backend: &#34;sdl&#34; (padrão) ou &#34;memory&#34;.
+	Backend string `json:&#34;backend&#34;`
+	// Namespace é o prefixo dos namespaces SDL (padrão &#34;conflictmgr&#34;).
+	Namespace string `json:&#34;namespace&#34;`
+}</code></pre>
+<p>DBConfig escolhe o backend do banco de dados.
+<h3 id="ImCD">type ImCD</h3>
+<pre><code class="go">type ImCD struct {
+	// Enabled: false desliga o ImCD (padrão true).
+	Enabled             *bool  `json:&#34;enabled&#34;`
+	RetentionMs         *int64 `json:&#34;retentionMs&#34;`
+	OccurrenceWindowMs  *int64 `json:&#34;occurrenceWindowMs&#34;`
+	OccurrenceThreshold *int   `json:&#34;occurrenceThreshold&#34;`
+	MinDecisions        *int   `json:&#34;minDecisions&#34;`
+	NodeScoped          *bool  `json:&#34;nodeScoped&#34;`
+}</code></pre>
+<p>ImCD configura a detecção de conflitos implícitos.
+<h3 id="InitialParameters">type InitialParameters</h3>
+<pre><code class="go">type InitialParameters struct {
+	CIO  *float64 `json:&#34;cio&#34;`
+	Hyst *float64 `json:&#34;hyst&#34;`
+	TTT  *float64 `json:&#34;ttt&#34;`
+}</code></pre>
+<p>InitialParameters são o cio [dB], a hyst [dB] e o ttt [s] de cada BS antes
+de qualquer decisão.
+<h3 id="PMon">type PMon</h3>
+<pre><code class="go">type PMon struct {
+	DegradationThreshold *float64            `json:&#34;degradationThreshold&#34;`
+	WarmupSamples        *int                `json:&#34;warmupSamples&#34;`
+	EWMAAlpha            *float64            `json:&#34;ewmaAlpha&#34;`
+	KPIs                 []cmf.KPIDefinition `json:&#34;kpis&#34;`
+}</code></pre>
+<p>PMon configura a monitoração de desempenho.
+<h3 id="Results">type Results</h3>
+<pre><code class="go">type Results struct {
+	// Enabled: grava os arquivos (padrão true).
+	Enabled          *bool             `json:&#34;enabled&#34;`
+	Directory        *string           `json:&#34;directory&#34;`
+	Scenario         *string           `json:&#34;scenario&#34;`
+	Tag              *string           `json:&#34;tag&#34;`
+	XApps            []string          `json:&#34;xapps&#34;`
+	UsersPerBS       *int              `json:&#34;usersPerBS&#34;`
+	Cells            []csvresults.ID   `json:&#34;cells&#34;`
+	Sampling         *string           `json:&#34;sampling&#34;`
+	SampleIntervalMs *int64            `json:&#34;sampleIntervalMs&#34;`
+	PingPongPeriodMs *int64            `json:&#34;pingPongPeriodMs&#34;`
+	Initial          InitialParameters `json:&#34;initial&#34;`
+}</code></pre>
+<p>Results configura os arquivos CSV de resultados (pacote csvresults). Campos
+omitidos mantêm os padrões de csvresults.DefaultConfig(); o cenário e a tag
+seguem os nomes do repositório de referência para o modo do CR Agent
+(&quot;no_CM&quot;/&quot;MROMLB&quot;, &quot;prio_MRO&quot;/&quot;prioMRO&quot;, &quot;prio_MLB&quot;/&quot;prioMLB&quot;).
+<hr><p class="files">Arquivos: <code>config.go</code></p>
+
+</main>
+<footer>Gerado a partir dos comentários do código. Não edite à mão: rode o gerador de novo.</footer>
+</body>
+</html>

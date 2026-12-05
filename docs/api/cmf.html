@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pacote Go cmf · Conflict Manager · documentação de referência</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a href="index.html">Conflict Manager · documentação de referência</a></header>
+<main>
+<h1>Pacote cmf</h1>
+<p><code>import &quot;conflict-manager/cmf&quot;</code> — diretório <code>ric-plt-conflictmgr/cmf</code></p>
+<nav class="toc"><strong>Sumário:</strong> <a href="#visao-geral">Visão geral</a> · <a href="#FormatTimestamp">FormatTimestamp</a> · <a href="#ParseTimestamp">ParseTimestamp</a> · <a href="#SortRecords">SortRecords</a> · <a href="#belongsToNode">belongsToNode</a> · <a href="#distinctSources">distinctSources</a> · <a href="#groupOrder">groupOrder</a> · <a href="#parseFinite">parseFinite</a> · <a href="#penaltyKey">penaltyKey</a> · <a href="#sequentialIDs">sequentialIDs</a> · <a href="#signature">signature</a> · <a href="#sortByTime">sortByTime</a> · <a href="#sortByTimeDesc">sortByTimeDesc</a> · <a href="#trimAndBoundFields">trimAndBoundFields</a> · <a href="#validateConfig">validateConfig</a> · <a href="#validateParameterGroups">validateParameterGroups</a> · <a href="#validateRequiredFields">validateRequiredFields</a> · <a href="#CDAgent">CDAgent</a> · <a href="#CRAgent">CRAgent</a> · <a href="#CRConfig">CRConfig</a> · <a href="#CRMode">CRMode</a> · <a href="#ChangedParameterGroup">ChangedParameterGroup</a> · <a href="#ChangedParameterGroups">ChangedParameterGroups</a> · <a href="#Config">Config</a> · <a href="#ConflictSignal">ConflictSignal</a> · <a href="#ControlMessage">ControlMessage</a> · <a href="#Database">Database</a> · <a href="#Decision">Decision</a> · <a href="#Degradation">Degradation</a> · <a href="#DegradationOccurrence">DegradationOccurrence</a> · <a href="#FetchAllRequest">FetchAllRequest</a> · <a href="#Framework">Framework</a> · <a href="#GroupParameter">GroupParameter</a> · <a href="#ImCDConfig">ImCDConfig</a> · <a href="#KPIDefinition">KPIDefinition</a> · <a href="#KPIDegradationMessage">KPIDegradationMessage</a> · <a href="#KPIDegradationRecord">KPIDegradationRecord</a> · <a href="#KPIDegradationStored">KPIDegradationStored</a> · <a href="#MemoryDatabase">MemoryDatabase</a> · <a href="#Option">Option</a> · <a href="#PMAttribute">PMAttribute</a> · <a href="#PMData">PMData</a> · <a href="#PMEvent">PMEvent</a> · <a href="#PMEventData">PMEventData</a> · <a href="#PMSource">PMSource</a> · <a href="#PMon">PMon</a> · <a href="#PMonConfig">PMonConfig</a> · <a href="#ParameterGroup">ParameterGroup</a> · <a href="#ParameterGroupChanges">ParameterGroupChanges</a> · <a href="#Record">Record</a> · <a href="#StoreRequest">StoreRequest</a> · <a href="#TableData">TableData</a> · <a href="#Tracer">Tracer</a> · <a href="#Verdict">Verdict</a> · <a href="#baseline">baseline</a> · <a href="#groupChange">groupChange</a> · <a href="#occurrence">occurrence</a> · <a href="#storedDecision">storedDecision</a></nav>
+<h2 id="visao-geral">Visão geral</h2>
+<p>Package cmf implementa o Conflict Mitigation Framework (CMF), o componente
+CM (Conflict Management) da Near-RT RIC descrito por C. Adamczyk e A. Kliks,
+&quot;Conflict Mitigation Framework and Conflict Detection in O-RAN Near-RT RIC&quot;,
+IEEE Communications Magazine, dez. 2023 (DOI 10.1109/MCOM.018.2200752).
+<h4 id="hdr-Por_que_existe">Por que existe</h4>
+<p>Numa Near-RT RIC vários xApps controlam a mesma rede de acesso (RAN) ao mesmo
+tempo. Cada um otimiza o seu próprio objetivo e não conhece os demais: o xApp
+de MRO (Mobility Robustness Optimization) ajusta histerese e TTT do handover,
+enquanto o xApp de MLB (Mobility Load Balancing) ajusta o CIO das células.
+Os três parâmetros movem a mesma fronteira de handover, então as decisões de
+um podem anular as do outro. O CMF observa todas as decisões antes de elas
+chegarem à RAN, detecta esses conflitos e decide quais decisões valem.
+<h4 id="hdr-Componentes__Fig__2_do_artigo_">Componentes (Fig. 2 do artigo)</h4>
+<ul>
+<li>CD Agent (Conflict Detection), em <a href="#CDAgent">CDAgent</a>, com três detectores:
+DCD (direto: dois xApps alteram o mesmo parâmetro do mesmo alvo),
+ICD (indireto: parâmetros diferentes do mesmo Parameter Group) e
+ImCD (implícito: degradação de KPI correlacionada com decisões recentes).
+<li>PMon (Performance Monitoring), em <a href="#PMon">PMon</a>: detecta degradação de KPI nos
+dados de PM enviados pelos nós da RAN e dispara o ImCD.
+<li>CR Agent (Conflict Resolution), em <a href="#CRAgent">CRAgent</a>: decide se cada decisão
+entra em vigor. O artigo avalia a priorização de um xApp (<a href="#ModePriority">ModePriority</a>).
+<li>Banco de dados da Near-RT RIC, em <a href="#Database">Database</a>: as tabelas do CMF ficam no
+SDL (pacote sdlstore) ou em memória (<a href="#MemoryDatabase">MemoryDatabase</a>) nos testes.
+</ul>
+<h4 id="hdr-Fluxo_de_uma_decis_o">Fluxo de uma decisão</h4>
+<p><a href="#Framework.EvaluateControl">Framework.EvaluateControl</a> recebe a mensagem de controle de um xApp (passo
+DCD1/ICD1), executa DCD e ICD antes da ação e devolve o veredito do CR Agent
+(<a href="#Verdict">Verdict</a>). <a href="#Framework.HandlePMData">Framework.HandlePMData</a> recebe dados de PM (ImCD1) e executa o
+ImCD depois da ação. Cada mensagem trocada com o banco e com o CR Agent é
+emitida para um <a href="#Tracer">Tracer</a> com o rótulo do passo correspondente das Figs. 3 e 4
+(DCD1..DCD5, ICD1..ICD7, ImCD1..ImCD9), o que permite comparar a execução,
+passo a passo, com os templates JSON publicados pelos autores.
+<p>O pacote usa apenas a biblioteca padrão: não depende do RMR nem do SDL e pode
+ser testado isoladamente.
+<h2 id="valores-1">Constantes</h2>
+<a id="maxFieldLen"></a><a id="maxControlTimespan"></a><a id="maxPMAttributes"></a><a id="defaultHistorySize"></a><pre><code class="go">const (
+	maxFieldLen        = 256       // tamanho máximo, em bytes, de cada campo de texto
+	maxControlTimespan = time.Hour // maior controlTimespan aceito
+	maxPMAttributes    = 4096      // máximo de atributos num relatório de PM
+	defaultHistorySize = 256       // sinais de conflito guardados em memória
+)</code></pre>
+<p>Limites dos campos das mensagens de controle: validação defensiva da entrada
+vinda dos xApps.
+<a id="TableRecentlyChangedParameters"></a><a id="TableParameterGroups"></a><a id="TableRecentlyChangedParameterGroups"></a><a id="TableRANKPIDegradationOccurences"></a><pre><code class="go">const (
+	TableRecentlyChangedParameters      = &#34;RecentlyChangedParameters&#34;      // DCD2..DCD4, ImCD2..ImCD3
+	TableParameterGroups                = &#34;ParameterGroups&#34;                // ICD2..ICD3, ImCD4..ImCD5
+	TableRecentlyChangedParameterGroups = &#34;RecentlyChangedParameterGroups&#34; // ICD4..ICD6
+	TableRANKPIDegradationOccurences    = &#34;RANKPIDegradationOccurences&#34;    // ImCD6..ImCD8
+)</code></pre>
+<p>Tabelas do banco de dados (Fig. 2 do artigo). Os nomes são os literais dos
+templates de referência, inclusive a grafia original de
+&quot;RANKPIDegradationOccurences&quot;.
+<a id="CommandStore"></a><a id="CommandFetchAll"></a><a id="CommandNotify"></a><a id="CommandModify"></a><pre><code class="go">const (
+	CommandStore    = &#34;Store&#34;
+	CommandFetchAll = &#34;FetchAll&#34;
+	CommandNotify   = &#34;Notify&#34;
+	CommandModify   = &#34;Modify&#34;
+)</code></pre>
+<p>Comandos das mensagens: Store e FetchAll são enviados ao banco da Near-RT RIC
+(via SDL), Notify ao CR Agent e Modify é o comando das mensagens de controle.
+<a id="SourceDCD"></a><a id="SourceICD"></a><a id="SourceImCD"></a><a id="ConflictDirect"></a><a id="ConflictIndirect"></a><a id="ConflictImplicit"></a><pre><code class="go">const (
+	SourceDCD  = &#34;DCD&#34;
+	SourceICD  = &#34;ICD&#34;
+	SourceImCD = &#34;ImCD&#34;
+
+	ConflictDirect   = &#34;direct&#34;
+	ConflictIndirect = &#34;indirect&#34;
+	ConflictImplicit = &#34;implicit&#34;
+)</code></pre>
+<p>Detectores (campo &quot;source&quot; de um sinal de conflito) e tipos de conflito.
+<a id="TargetCell"></a><a id="TargetUE"></a><a id="TargetBearer"></a><pre><code class="go">const (
+	TargetCell   = &#34;Cell&#34;
+	TargetUE     = &#34;UE&#34;
+	TargetBearer = &#34;Bearer&#34;
+)</code></pre>
+<p>Tipos de alvo de controle. O artigo cita usuários, células e bearers; os
+templates usam só a célula (&quot;targetCell&quot;). O campo &quot;changeTarget&quot; das
+definições de Parameter Group usa estes mesmos literais (&quot;Cell&quot; nos templates).
+<a id="TimestampLayout"></a><pre><code class="go">const TimestampLayout = &#34;Mon Jan 02 15:04:05.000 2006&#34;</code></pre>
+<p>TimestampLayout é o formato de data e hora dos templates de referência, por
+exemplo &quot;Wed Jan 01 00:00:00.000 2020&quot; (sempre em UTC).
+<h2 id="valores-2">Variáveis</h2>
+<a id="ErrInvalidMessage"></a><pre><code class="go">var ErrInvalidMessage = errors.New(&#34;invalid message&#34;)</code></pre>
+<p>ErrInvalidMessage indica entrada inválida vinda de um xApp; a API REST a
+traduz em HTTP 400.
+<h2 id="funcoes">Funções</h2>
+<h3 id="FormatTimestamp">func FormatTimestamp</h3>
+<pre><code class="go">func FormatTimestamp(t time.Time) string</code></pre>
+<p>FormatTimestamp converte t para UTC e o formata com <a href="#TimestampLayout">TimestampLayout</a>.
+<h3 id="ParseTimestamp">func ParseTimestamp</h3>
+<pre><code class="go">func ParseTimestamp(s string) (time.Time, error)</code></pre>
+<p>ParseTimestamp interpreta uma data e hora no formato dos templates e, para
+interoperar com outros clientes, também em RFC 3339 (com ou sem fração de
+segundo). O resultado está sempre em UTC.
+<h3 id="SortRecords">func SortRecords</h3>
+<pre><code class="go">func SortRecords(records []Record)</code></pre>
+<p>SortRecords ordena os registros por recordId: numericamente quando os dois
+identificadores comparados são números, lexicograficamente nos demais casos.
+Assim &quot;2&quot; vem antes de &quot;10&quot;, como nos templates de referência.
+<h3 id="belongsToNode">func belongsToNode</h3>
+<pre><code class="go">func belongsToNode(target, node string) bool</code></pre>
+<p>belongsToNode informa se o alvo de controle target é o próprio nó node ou
+uma das suas células, isto é, o id do nó seguido de um separador
+(&quot;000-000-000&quot; é dono de &quot;000-000-000-000001&quot;). Um simples prefixo não basta:
+o nó &quot;1&quot; não é dono da célula &quot;12&quot; (no cenário NORI cada célula é um nó E2).
+<h3 id="distinctSources">func distinctSources</h3>
+<pre><code class="go">func distinctSources(ds []storedDecision) int</code></pre>
+<p>distinctSources conta os xApps diferentes entre as decisões.
+<h3 id="groupOrder">func groupOrder</h3>
+<pre><code class="go">func groupOrder(byGroup map[string][]groupChange, groups []ParameterGroup) []string</code></pre>
+<p>groupOrder devolve os nomes de byGroup na ordem das definições de PG,
+seguidos dos grupos que não estão nas definições, em ordem alfabética.
+<h3 id="parseFinite">func parseFinite</h3>
+<pre><code class="go">func parseFinite(s string) (float64, bool)</code></pre>
+<p>parseFinite converte o texto em número, rejeitando NaN e infinito.
+<h3 id="penaltyKey">func penaltyKey</h3>
+<pre><code class="go">func penaltyKey(msg ControlMessage) string</code></pre>
+<p>penaltyKey identifica a penalidade de um xApp num alvo.
+<h3 id="sequentialIDs">func sequentialIDs</h3>
+<pre><code class="go">func sequentialIDs() func() string</code></pre>
+<p>sequentialIDs devolve um gerador de recordIds numéricos crescentes. O valor
+inicial é o horário em microssegundos, para que os ids continuem crescendo
+depois de um reinício do CM (o banco SDL sobrevive ao pod).
+<h3 id="signature">func signature</h3>
+<pre><code class="go">func signature(msgs []ControlMessage) string</code></pre>
+<p>signature identifica um conjunto de decisões conflitantes pelos xApps e
+parâmetros envolvidos (&quot;xApp|tipo|parâmetro&quot; ordenados). Valores e horários
+mudam de uma ocorrência para outra e não entram na assinatura.
+<h3 id="sortByTime">func sortByTime</h3>
+<pre><code class="go">func sortByTime(ds []storedDecision)</code></pre>
+<p>sortByTime ordena as decisões da mais antiga para a mais nova; empates são
+desfeitos pelo recordId, para a ordem ser determinística.
+<h3 id="sortByTimeDesc">func sortByTimeDesc</h3>
+<pre><code class="go">func sortByTimeDesc(ds []storedDecision)</code></pre>
+<p>sortByTimeDesc ordena da mais nova para a mais antiga (ordem de ImCD6/8/9).
+<h3 id="trimAndBoundFields">func trimAndBoundFields</h3>
+<pre><code class="go">func trimAndBoundFields(msg *ControlMessage) error</code></pre>
+<p>trimAndBoundFields remove espaços das pontas de cada campo de texto e
+rejeita campos maiores que maxFieldLen.
+<h3 id="validateConfig">func validateConfig</h3>
+<pre><code class="go">func validateConfig(c *Config) error</code></pre>
+<p>validateConfig rejeita configurações inválidas e completa as omitidas com
+valores seguros (modo none, limiar e decisões mínimas do ImCD, histórico).
+<h3 id="validateParameterGroups">func validateParameterGroups</h3>
+<pre><code class="go">func validateParameterGroups(groups []ParameterGroup) error</code></pre>
+<p>validateParameterGroups confere nomes, duplicidades e tamanhos dos PGs.
+<h3 id="validateRequiredFields">func validateRequiredFields</h3>
+<pre><code class="go">func validateRequiredFields(msg ControlMessage) error</code></pre>
+<p>validateRequiredFields exige source, targetParameter e exatamente um alvo.
+<h2 id="tipos">Tipos</h2>
+<h3 id="CDAgent">type CDAgent</h3>
+<pre><code class="go">type CDAgent struct {
+	db        Database
+	now       func() time.Time
+	trace     Tracer
+	newID     func() string
+	retention time.Duration // tempo extra, após o controlTimespan, para a correlação do ImCD
+	imcd      ImCDConfig
+}</code></pre>
+<p>CDAgent é o Conflict Detection Agent. Não é seguro para uso concorrente:
+o <a href="#Framework">Framework</a> serializa as chamadas.
+<h4 id="CDAgent.DetectDirect">func CDAgent.DetectDirect</h4>
+<pre><code class="go">func (a *CDAgent) DetectDirect(recordID string, msg ControlMessage) ([]ConflictSignal, error)</code></pre>
+<p>DetectDirect executa o DCD para uma nova mensagem de controle (passos
+DCD2..DCD5; o DCD1 é a própria mensagem, emitida pelo <a href="#Framework">Framework</a>).
+<p>Há conflito direto quando outra decisão em vigor, de outro xApp, tem o
+mesmo alvo e o mesmo parâmetro.
+<h4 id="CDAgent.DetectImplicit">func CDAgent.DetectImplicit</h4>
+<pre><code class="go">func (a *CDAgent) DetectImplicit(pm PMData, degradations []Degradation) ([]ConflictSignal, error)</code></pre>
+<p>DetectImplicit executa o ImCD para as degradações de KPI que o PMon achou
+num relatório de PM (passos ImCD2..ImCD9; o ImCD1 são os dados de PM,
+emitidos pelo <a href="#Framework">Framework</a>). Devolve um sinal ImCD9 por limiar ultrapassado.
+<h4 id="CDAgent.DetectIndirect">func CDAgent.DetectIndirect</h4>
+<pre><code class="go">func (a *CDAgent) DetectIndirect(recordID string, msg ControlMessage) ([]ConflictSignal, error)</code></pre>
+<p>DetectIndirect executa o ICD para uma nova mensagem de controle (passos
+ICD2..ICD7).
+<p>Há conflito indireto quando outra decisão em vigor, de outro xApp e sobre o
+mesmo alvo, altera um parâmetro diferente que pertence ao mesmo PG. O mesmo
+parâmetro é conflito direto e fica com o DCD. Um sinal ICD7 é emitido por
+grupo com conflito.
+<h4 id="CDAgent.RemoveDecision">func CDAgent.RemoveDecision</h4>
+<pre><code class="go">func (a *CDAgent) RemoveDecision(recordID string) error</code></pre>
+<p>RemoveDecision apaga uma mensagem de controle das tabelas &quot;Recently changed&quot;,
+para que uma decisão bloqueada pelo CR Agent nunca seja considerada em
+vigor (ela não chegou à RAN).
+<h4 id="CDAgent.correlate">func CDAgent.correlate</h4>
+<pre><code class="go">func (a *CDAgent) correlate(decisions []storedDecision, groups []ParameterGroup) []storedDecision</code></pre>
+<p>correlate responde à pergunta do ImCD: quais parâmetros e/ou PGs foram
+alterados recentemente por muitas mensagens de controle? Agrupa as decisões
+por parâmetro e por PG e seleciona os grupos com pelo menos MinDecisions
+decisões de pelo menos dois xApps. Devolve as decisões selecionadas da mais
+nova para a mais antiga, como em ImCD6/ImCD8/ImCD9.
+<h4 id="CDAgent.decisionExpired">func CDAgent.decisionExpired</h4>
+<pre><code class="go">func (a *CDAgent) decisionExpired(msg ControlMessage, now time.Time) (expired bool, at time.Time)</code></pre>
+<p>decisionExpired informa se a decisão msg já pode sair das tabelas &quot;Recently
+changed&quot;: venceu o controlTimespan e o período de retenção do ImCD.
+Mensagens com timestamp ou timespan inválido também contam como vencidas.
+Devolve ainda o instante da decisão.
+<h4 id="CDAgent.decisionsInEffect">func CDAgent.decisionsInEffect</h4>
+<pre><code class="go">func (a *CDAgent) decisionsInEffect(all []storedDecision, pm PMData, deg Degradation) []storedDecision</code></pre>
+<p>decisionsInEffect filtra as decisões que estavam em vigor no instante da
+degradação e, com NodeScoped, que têm como alvo o nó que enviou os dados de PM.
+<h4 id="CDAgent.detectImplicitOne">func CDAgent.detectImplicitOne</h4>
+<pre><code class="go">func (a *CDAgent) detectImplicitOne(pm PMData, deg Degradation) (*ConflictSignal, error)</code></pre>
+<p>detectImplicitOne trata uma degradação: correlaciona com as decisões em
+vigor, registra a ocorrência e, se o contador de ocorrências iguais chegou
+ao limiar, devolve o sinal ImCD9.
+<h4 id="CDAgent.emit">func CDAgent.emit</h4>
+<pre><code class="go">func (a *CDAgent) emit(step string, msg interface{})</code></pre>
+<p>emit envia um passo do fluxo ao Tracer, se houver.
+<h4 id="CDAgent.fetchAll">func CDAgent.fetchAll</h4>
+<pre><code class="go">func (a *CDAgent) fetchAll(step, table string) ([]Record, error)</code></pre>
+<p>fetchAll lê uma tabela inteira, emitindo o pedido FetchAll com o rótulo step.
+<h4 id="CDAgent.groupChanges">func CDAgent.groupChanges</h4>
+<pre><code class="go">func (a *CDAgent) groupChanges(fetchStep, dataStep string, groups []ParameterGroup) ([]groupChange, error)</code></pre>
+<p>groupChanges lê RecentlyChangedParameterGroups, apaga os registros vencidos
+e emite a visão por grupo de ICD6. Um registro é vencido quando qualquer uma
+das suas mensagens está vencida.
+<h4 id="CDAgent.liveGroupChanges">func CDAgent.liveGroupChanges</h4>
+<pre><code class="go">func (a *CDAgent) liveGroupChanges(r Record, now time.Time) (changes []groupChange, ok bool)</code></pre>
+<p>liveGroupChanges decodifica um registro de RecentlyChangedParameterGroups.
+ok é false quando o registro é inválido ou está vencido.
+<h4 id="CDAgent.occurrences">func CDAgent.occurrences</h4>
+<pre><code class="go">func (a *CDAgent) occurrences() ([]occurrence, error)</code></pre>
+<p>occurrences lê RANKPIDegradationOccurences (ImCD7), apaga os registros
+inválidos ou mais antigos que OccurrenceWindow e emite a visão de ImCD8,
+da ocorrência mais nova para a mais antiga.
+<h4 id="CDAgent.parameterGroups">func CDAgent.parameterGroups</h4>
+<pre><code class="go">func (a *CDAgent) parameterGroups(fetchStep, dataStep string) ([]ParameterGroup, error)</code></pre>
+<p>parameterGroups lê as definições de Parameter Group (ICD2/ICD3, ImCD4/ImCD5).
+<h4 id="CDAgent.recentDecisions">func CDAgent.recentDecisions</h4>
+<pre><code class="go">func (a *CDAgent) recentDecisions(fetchStep, dataStep string) ([]storedDecision, error)</code></pre>
+<p>recentDecisions lê RecentlyChangedParameters, apaga os registros vencidos
+(também de RecentlyChangedParameterGroups) e devolve os demais. fetchStep e
+dataStep são os rótulos do pedido e da resposta (DCD3/DCD4 ou ImCD2/ImCD3).
+<h4 id="CDAgent.removeDecisions">func CDAgent.removeDecisions</h4>
+<pre><code class="go">func (a *CDAgent) removeDecisions(recordIDs ...string) error</code></pre>
+<p>removeDecisions apaga decisões das duas tabelas &quot;Recently changed&quot;; o
+registro de um grupo usa o mesmo recordId da mensagem.
+<h4 id="CDAgent.reportImplicit">func CDAgent.reportImplicit</h4>
+<pre><code class="go">func (a *CDAgent) reportImplicit(kpi string, matching []occurrence) (*ConflictSignal, error)</code></pre>
+<p>reportImplicit emite o sinal ImCD9 (limiar ultrapassado) e apaga as
+ocorrências relacionadas ao conflito informado.
+<h4 id="CDAgent.store">func CDAgent.store</h4>
+<pre><code class="go">func (a *CDAgent) store(step, table, recordID string, content interface{}, traceID bool) error</code></pre>
+<p>store grava content na tabela e emite o pedido Store com o rótulo step.
+traceID decide se o recordId aparece na mensagem emitida (os templates de
+ICD4 e ImCD6 não o incluem).
+<h4 id="CDAgent.tableData">func CDAgent.tableData</h4>
+<pre><code class="go">func (a *CDAgent) tableData(table string, records []Record) TableData</code></pre>
+<p>tableData monta a resposta de um FetchAll, com o horário atual. Uma lista
+nula vira lista vazia, para o JSON trazer &quot;records&quot;: [].
+<h3 id="CRAgent">type CRAgent</h3>
+<pre><code class="go">type CRAgent struct {
+	cfg  CRConfig
+	rank map[string]int // xApp -&gt; posição na lista de prioridade (0 = maior)
+
+	mu      sync.Mutex
+	penalty map[string]time.Time // chave de penalidade -&gt; fim da penalidade
+}</code></pre>
+<p>CRAgent é o Conflict Resolution Agent. É seguro para uso concorrente.
+<h4 id="NewCRAgent">func NewCRAgent</h4>
+<pre><code class="go">func NewCRAgent(cfg CRConfig) *CRAgent</code></pre>
+<p>NewCRAgent cria um CR Agent. Nomes repetidos na lista de prioridade ficam
+com a primeira posição.
+<h4 id="CRAgent.Mode">func CRAgent.Mode</h4>
+<pre><code class="go">func (c *CRAgent) Mode() CRMode</code></pre>
+<p>Mode devolve o modo configurado.
+<h4 id="CRAgent.OnImplicit">func CRAgent.OnImplicit</h4>
+<pre><code class="go">func (c *CRAgent) OnImplicit(sig ConflictSignal, now time.Time)</code></pre>
+<p>OnImplicit trata um sinal ImCD9: em <a href="#ModePriority">ModePriority</a> com ImplicitPenalty &gt; 0,
+penaliza todos os xApps envolvidos que não sejam o mais prioritário, nos
+alvos das suas decisões.
+<h4 id="CRAgent.Penalised">func CRAgent.Penalised</h4>
+<pre><code class="go">func (c *CRAgent) Penalised(msg ControlMessage, now time.Time) (bool, string)</code></pre>
+<p>Penalised informa se msg está bloqueada por uma penalidade de conflito
+implícito ainda em vigor e, nesse caso, o motivo. Penalidades vencidas são
+apagadas.
+<h4 id="CRAgent.Resolve">func CRAgent.Resolve</h4>
+<pre><code class="go">func (c *CRAgent) Resolve(msg ControlMessage, signals []ConflictSignal) Verdict</code></pre>
+<p>Resolve decide se msg entra em vigor, dados os conflitos que DCD e ICD
+detectaram para ela. Só o modo <a href="#ModePriority">ModePriority</a> bloqueia: a mensagem é
+recusada se alguma decisão conflitante for de um xApp mais prioritário.
+<h4 id="CRAgent.rankOf">func CRAgent.rankOf</h4>
+<pre><code class="go">func (c *CRAgent) rankOf(source string) int</code></pre>
+<p>rankOf devolve a posição do xApp na lista de prioridade; xApps fora da lista
+ficam depois de todos os listados (menor prioridade).
+<h3 id="CRConfig">type CRConfig</h3>
+<pre><code class="go">type CRConfig struct {
+	Mode CRMode
+	// Priority lista os xApps (campo source) do mais para o menos prioritário.
+	Priority []string
+	// ImplicitPenalty é por quanto tempo um xApp de menor prioridade fica
+	// bloqueado num alvo depois de um conflito implícito (0 desliga).
+	ImplicitPenalty time.Duration
+}</code></pre>
+<p>CRConfig configura o CR Agent.
+<h3 id="CRMode">type CRMode</h3>
+<pre><code class="go">type CRMode string</code></pre>
+<p>CRMode seleciona o esquema de resolução de conflitos.
+<h4 id="valores-3">Constantes de CRMode</h4>
+<a id="ModeDisabled"></a><a id="ModeNone"></a><a id="ModePriority"></a><pre><code class="go">const (
+	ModeDisabled CRMode = &#34;disabled&#34; // CMF desabilitado: sem detecção, tudo é permitido
+	ModeNone     CRMode = &#34;none&#34;     // detecta e informa, nunca bloqueia
+	ModePriority CRMode = &#34;priority&#34; // bloqueia o xApp de menor prioridade
+)</code></pre>
+<p>Modos do CR Agent.
+<h3 id="ChangedParameterGroup">type ChangedParameterGroup</h3>
+<pre><code class="go">type ChangedParameterGroup struct {
+	GroupName string         `json:&#34;groupName&#34;`
+	Message   ControlMessage `json:&#34;message&#34;`
+}</code></pre>
+<p>ChangedParameterGroup associa uma mensagem de controle a um PG (item de ICD4).
+<h3 id="ChangedParameterGroups">type ChangedParameterGroups</h3>
+<pre><code class="go">type ChangedParameterGroups struct {
+	ChangedParameterGroups []ChangedParameterGroup `json:&#34;changedParameterGroups&#34;`
+}</code></pre>
+<p>ChangedParameterGroups é o conteúdo gravado pelo passo ICD4.
+<pre>{&quot;changedParameterGroups&quot;: [{&quot;groupName&quot;: &quot;...&quot;, &quot;message&quot;: {...}}]}
+</pre>
+<h4 id="notedGroups">func notedGroups</h4>
+<pre><code class="go">func notedGroups(groups []ParameterGroup, msg ControlMessage) ChangedParameterGroups</code></pre>
+<p>notedGroups devolve os PGs que contêm o parâmetro alterado por msg, já no
+formato gravado por ICD4.
+<h3 id="Config">type Config</h3>
+<pre><code class="go">type Config struct {
+	// DefaultControlTimespan vale para mensagens sem controlTimespan.
+	DefaultControlTimespan time.Duration
+	// MaxClockSkew: um timestamp de mensagem mais distante que isso do relógio
+	// do CM é trocado pelo horário de recepção (protege contra relógios de xApp
+	// desajustados).
+	MaxClockSkew time.Duration
+	ImCD         ImCDConfig
+	PMon         PMonConfig
+	CR           CRConfig
+	// ParameterGroups inicializa a tabela ParameterGroups quando ela está vazia.
+	ParameterGroups []ParameterGroup
+	// HistorySize limita a lista em memória dos sinais de conflito recentes.
+	HistorySize int
+}</code></pre>
+<p>Config configura o <a href="#Framework">Framework</a>.
+<h4 id="DefaultConfig">func DefaultConfig</h4>
+<pre><code class="go">func DefaultConfig() Config</code></pre>
+<p>DefaultConfig devolve uma configuração pronta para uso: timespan padrão de
+500 ms (como nos templates), CR Agent no modo <a href="#ModeNone">ModeNone</a> e o PMon com os
+KPIs de <a href="#DefaultKPIs">DefaultKPIs</a>.
+<h3 id="ConflictSignal">type ConflictSignal</h3>
+<pre><code class="go">type ConflictSignal struct {
+	Source            string                  `json:&#34;source&#34;`
+	Command           string                  `json:&#34;command&#34;`
+	ConflictType      string                  `json:&#34;conflictType&#34;`
+	Timestamp         string                  `json:&#34;timestamp&#34;`
+	GroupName         string                  `json:&#34;groupName,omitempty&#34;`
+	Decisions         []Decision              `json:&#34;decisions,omitempty&#34;`
+	DegradKPI         string                  `json:&#34;degradKPI,omitempty&#34;`
+	DegradOccurrences []DegradationOccurrence `json:&#34;degradOccurrences,omitempty&#34;`
+}</code></pre>
+<p>ConflictSignal é a notificação que o CD Agent envia ao CR Agent.
+<p>DCD5: {&quot;source&quot;: &quot;DCD&quot;, &quot;command&quot;: &quot;Notify&quot;, &quot;conflictType&quot;: &quot;direct&quot;, &quot;timestamp&quot;: &quot;...&quot;, &quot;decisions&quot;: [{&quot;content&quot;: {...}}]}
+<p>ICD7: igual, com &quot;groupName&quot;, &quot;source&quot;: &quot;ICD&quot; e &quot;conflictType&quot;: &quot;indirect&quot;.
+<p>ImCD9: {&quot;source&quot;: &quot;ImCD&quot;, &quot;command&quot;: &quot;Notify&quot;, &quot;conflictType&quot;: &quot;implicit&quot;, &quot;timestamp&quot;: &quot;...&quot;,
+&quot;degradKPI&quot;: &quot;AverageDLThroughput&quot;, &quot;degradOccurrences&quot;: [{&quot;timestamp&quot;: &quot;...&quot;, &quot;decisions&quot;: [{...}]}]}
+<h4 id="preActionSignal">func preActionSignal</h4>
+<pre><code class="go">func preActionSignal(source, conflictType, group string, conflicting []storedDecision,
+	recordID string, msg ControlMessage, now time.Time) ConflictSignal</code></pre>
+<p>preActionSignal monta o sinal DCD5 ou ICD7: as decisões conflitantes mais a
+própria mensagem nova, em ordem cronológica.
+<h4 id="ConflictSignal.Messages">func ConflictSignal.Messages</h4>
+<pre><code class="go">func (s ConflictSignal) Messages() []ControlMessage</code></pre>
+<p>Messages devolve todas as mensagens de controle citadas pelo sinal, tanto as
+decisões diretas/indiretas quanto as das ocorrências de degradação.
+<h3 id="ControlMessage">type ControlMessage</h3>
+<pre><code class="go">type ControlMessage struct {
+	Source          string `json:&#34;source&#34;`
+	Command         string `json:&#34;command&#34;`
+	TargetParameter string `json:&#34;targetParameter&#34;`
+	TargetValue     string `json:&#34;targetValue&#34;`
+	TargetCell      string `json:&#34;targetCell,omitempty&#34;`
+	TargetUE        string `json:&#34;targetUE,omitempty&#34;`
+	TargetBearer    string `json:&#34;targetBearer,omitempty&#34;`
+	Timestamp       string `json:&#34;timestamp&#34;`
+	ControlTimespan string `json:&#34;controlTimespan&#34;`
+}</code></pre>
+<p>ControlMessage é a mensagem de controle da RAN emitida por um xApp e
+redirecionada ao CMF pela infraestrutura de mensagens da Near-RT RIC
+(passos DCD1 e ICD1).
+<p>Template de referência (&quot;DCD 1 E2 control message.json&quot;):
+<pre>{&quot;source&quot;: &quot;xApp1&quot;, &quot;command&quot;: &quot;Modify&quot;, &quot;targetParameter&quot;: &quot;TxPower&quot;,
+ &quot;targetValue&quot;: &quot;32&quot;, &quot;targetCell&quot;: &quot;000-000-000-000001&quot;,
+ &quot;timestamp&quot;: &quot;Wed Jan 01 00:00:00.000 2020&quot;, &quot;controlTimespan&quot;: &quot;500&quot;}
+</pre>
+<p>ControlTimespan é a duração, em milissegundos, durante a qual o xApp espera
+que a decisão fique em vigor. TargetUE e TargetBearer estendem o template
+para os outros dois tipos de alvo citados no artigo; exatamente um alvo deve
+estar preenchido.
+<h4 id="messagesOf">func messagesOf</h4>
+<pre><code class="go">func messagesOf(ds []storedDecision) []ControlMessage</code></pre>
+<p>messagesOf extrai as mensagens de controle das decisões, na mesma ordem.
+<h4 id="ControlMessage.EffectiveAt">func ControlMessage.EffectiveAt</h4>
+<pre><code class="go">func (m ControlMessage) EffectiveAt(now time.Time) bool</code></pre>
+<p>EffectiveAt informa se a decisão está em vigor no instante now, isto é,
+timestamp &lt;= now &lt;= timestamp + controlTimespan. Uma mensagem com timestamp
+ou timespan inválido nunca é considerada em vigor.
+<h4 id="ControlMessage.Target">func ControlMessage.Target</h4>
+<pre><code class="go">func (m ControlMessage) Target() (kind, id string)</code></pre>
+<p>Target devolve o tipo do alvo de controle (Cell, UE ou Bearer) e o seu
+identificador. Devolve duas strings vazias quando nenhum alvo foi informado.
+<h4 id="ControlMessage.TargetKey">func ControlMessage.TargetKey</h4>
+<pre><code class="go">func (m ControlMessage) TargetKey() string</code></pre>
+<p>TargetKey identifica o alvo de forma única entre os tipos de alvo, no
+formato &quot;&lt;tipo&gt;:&lt;id&gt;&quot; (por exemplo &quot;Cell:7&quot;). Duas decisões só podem
+conflitar quando têm a mesma TargetKey.
+<h4 id="ControlMessage.Time">func ControlMessage.Time</h4>
+<pre><code class="go">func (m ControlMessage) Time() (time.Time, error)</code></pre>
+<p>Time devolve o instante em que a decisão foi tomada (campo timestamp).
+<h4 id="ControlMessage.Timespan">func ControlMessage.Timespan</h4>
+<pre><code class="go">func (m ControlMessage) Timespan() (time.Duration, error)</code></pre>
+<p>Timespan devolve a duração da decisão (campo controlTimespan, em ms).
+Valores negativos ou não numéricos são erro.
+<h3 id="Database">type Database</h3>
+<pre><code class="go">type Database interface {
+	// Store grava (ou sobrescreve) um registro.
+	Store(table, recordID string, content json.RawMessage) error
+	// FetchAll devolve todos os registros de uma tabela, ordenados por
+	// recordId (ver [SortRecords]).
+	FetchAll(table string) ([]Record, error)
+	// Remove apaga registros; identificadores inexistentes são ignorados.
+	Remove(table string, recordIDs ...string) error
+}</code></pre>
+<p>Database é o banco da Near-RT RIC visto pelo CMF: um conjunto de tabelas de
+registros JSON indexados por recordId. É o destino dos comandos Store
+(DCD2, ICD4, ImCD6) e FetchAll (DCD3, ICD2, ICD5, ImCD2, ImCD4, ImCD7).
+<p>As implementações devem ser seguras para uso concorrente.
+<h3 id="Decision">type Decision</h3>
+<pre><code class="go">type Decision struct {
+	Content ControlMessage `json:&#34;content&#34;`
+}</code></pre>
+<p>Decision envolve uma mensagem de controle dentro de um sinal de conflito
+(DCD5, ICD7).
+<h4 id="decisionsOf">func decisionsOf</h4>
+<pre><code class="go">func decisionsOf(ds []storedDecision) []Decision</code></pre>
+<p>decisionsOf converte decisões armazenadas no formato de DCD5/ICD7.
+<h3 id="Degradation">type Degradation</h3>
+<pre><code class="go">type Degradation struct {
+	SourceID  string    // nó da RAN que enviou os dados de PM
+	Attribute string    // nome do atributo de PM (ex. &#34;AverageDLThroughputMbps&#34;)
+	KPI       string    // nome do KPI usado em ImCD6/ImCD9 (ex. &#34;AverageDLThroughput&#34;)
+	Time      time.Time // instante da amostra degradada
+	Value     float64   // valor observado
+	Baseline  float64   // linha de base do PMon no momento da amostra
+}</code></pre>
+<p>Degradation é uma degradação de KPI da RAN que o PMon informa ao ImCD.
+<h3 id="DegradationOccurrence">type DegradationOccurrence</h3>
+<pre><code class="go">type DegradationOccurrence struct {
+	Timestamp string           `json:&#34;timestamp&#34;`
+	Decisions []ControlMessage `json:&#34;decisions&#34;`
+}</code></pre>
+<p>DegradationOccurrence é uma ocorrência de degradação de KPI dentro de ImCD9.
+<h3 id="FetchAllRequest">type FetchAllRequest</h3>
+<pre><code class="go">type FetchAllRequest struct {
+	Command string `json:&#34;command&#34;`
+	Table   string `json:&#34;table&#34;`
+}</code></pre>
+<p>FetchAllRequest pede a leitura de uma tabela inteira (DCD3, ICD2, ICD5,
+ImCD2, ImCD4, ImCD7).
+<pre>{&quot;command&quot;: &quot;FetchAll&quot;, &quot;table&quot;: &quot;RecentlyChangedParameters&quot;}
+</pre>
+<h3 id="Framework">type Framework</h3>
+<pre><code class="go">type Framework struct {
+	cfg      Config
+	db       Database
+	now      func() time.Time
+	trace    Tracer
+	newID    func() string
+	onSignal func(ConflictSignal)
+
+	cd   *CDAgent
+	cr   *CRAgent
+	pmon *PMon
+
+	mu      sync.Mutex // serializa a detecção (ler, comparar e gravar)
+	histMu  sync.Mutex // protege history
+	history []ConflictSignal
+}</code></pre>
+<p>Framework é o componente CM da Near-RT RIC. É seguro para uso concorrente:
+a detecção é serializada por um mutex, porque ler o banco, comparar e gravar
+precisa ser uma operação atômica.
+<h4 id="New">func New</h4>
+<pre><code class="go">func New(db Database, cfg Config, opts ...Option) (*Framework, error)</code></pre>
+<p>New cria um Framework sobre o banco db e, se a tabela ParameterGroups estiver
+vazia, grava nela cfg.ParameterGroups. Devolve erro se a configuração for
+inválida (ver validateConfig) ou se o banco falhar.
+<h4 id="Framework.EvaluateControl">func Framework.EvaluateControl</h4>
+<pre><code class="go">func (f *Framework) EvaluateControl(msg ControlMessage) (Verdict, error)</code></pre>
+<p>EvaluateControl processa uma mensagem de controle da RAN (DCD1/ICD1) e
+devolve o veredito do CR Agent.
+<p>No modo <a href="#ModeDisabled">ModeDisabled</a> (&quot;CMF desabilitado&quot; do artigo) toda decisão é
+permitida sem detecção. Nos demais modos a mensagem passa pelo DCD e pelo
+ICD; os sinais encontrados vão para o CR Agent, que decide. Uma decisão
+bloqueada é apagada das tabelas &quot;Recently changed&quot;, porque nunca chegou à RAN.
+<h4 id="Framework.HandlePMData">func Framework.HandlePMData</h4>
+<pre><code class="go">func (f *Framework) HandlePMData(pm PMData) ([]ConflictSignal, error)</code></pre>
+<p>HandlePMData processa um relatório de PM (ImCD1) e devolve os sinais de
+conflito implícito (ImCD9) que ele disparou. Com o CMF desabilitado ou com o
+ImCD desligado os dados são aceitos e ignorados.
+<h4 id="Framework.Mode">func Framework.Mode</h4>
+<pre><code class="go">func (f *Framework) Mode() CRMode</code></pre>
+<p>Mode devolve o modo do CR Agent.
+<h4 id="Framework.ParameterGroups">func Framework.ParameterGroups</h4>
+<pre><code class="go">func (f *Framework) ParameterGroups() ([]ParameterGroup, error)</code></pre>
+<p>ParameterGroups devolve as definições de PG gravadas no banco.
+<h4 id="Framework.RecentSignals">func Framework.RecentSignals</h4>
+<pre><code class="go">func (f *Framework) RecentSignals() []ConflictSignal</code></pre>
+<p>RecentSignals devolve uma cópia dos sinais de conflito recentes, do mais
+antigo para o mais novo.
+<h4 id="Framework.SetParameterGroups">func Framework.SetParameterGroups</h4>
+<pre><code class="go">func (f *Framework) SetParameterGroups(groups []ParameterGroup) error</code></pre>
+<p>SetParameterGroups substitui as definições de PG (&quot;configuradas manualmente
+pela operadora&quot;, segundo o artigo). Os grupos são validados antes de
+qualquer escrita: nomes não vazios e únicos, parâmetros com nome e tipo de alvo.
+<h4 id="Framework.Table">func Framework.Table</h4>
+<pre><code class="go">func (f *Framework) Table(name string) (TableData, error)</code></pre>
+<p>Table devolve o conteúdo atual de uma tabela do CMF, no formato das
+respostas FetchAll do artigo (DCD4, ICD3, ICD6, ImCD8). Nome de tabela
+desconhecido é <a href="#ErrInvalidMessage">ErrInvalidMessage</a>.
+<h4 id="Framework.clearTable">func Framework.clearTable</h4>
+<pre><code class="go">func (f *Framework) clearTable(table string) error</code></pre>
+<p>clearTable apaga todos os registros de uma tabela; f.mu deve estar travado.
+<h4 id="Framework.detectPreAction">func Framework.detectPreAction</h4>
+<pre><code class="go">func (f *Framework) detectPreAction(id string, msg ControlMessage) ([]ConflictSignal, error)</code></pre>
+<p>detectPreAction executa DCD e ICD e junta os sinais dos dois.
+<h4 id="Framework.emit">func Framework.emit</h4>
+<pre><code class="go">func (f *Framework) emit(step string, msg interface{})</code></pre>
+<p>emit envia um passo do fluxo ao Tracer, se houver.
+<h4 id="Framework.groupChangesTable">func Framework.groupChangesTable</h4>
+<pre><code class="go">func (f *Framework) groupChangesTable() (TableData, error)</code></pre>
+<p>groupChangesTable devolve RecentlyChangedParameterGroups na visão por grupo
+de ICD6. Registros que não decodificam são omitidos.
+<h4 id="Framework.normalize">func Framework.normalize</h4>
+<pre><code class="go">func (f *Framework) normalize(msg ControlMessage) (ControlMessage, error)</code></pre>
+<p>normalize valida msg e preenche os valores padrão: comando Modify, timestamp
+de recepção (ou corrigido, se o relógio do xApp estiver desajustado) e
+controlTimespan padrão.
+<h4 id="Framework.normalizeTimespan">func Framework.normalizeTimespan</h4>
+<pre><code class="go">func (f *Framework) normalizeTimespan(msg *ControlMessage) error</code></pre>
+<p>normalizeTimespan aplica o controlTimespan padrão e rejeita valores
+inválidos ou acima de maxControlTimespan.
+<h4 id="Framework.normalizeTimestamp">func Framework.normalizeTimestamp</h4>
+<pre><code class="go">func (f *Framework) normalizeTimestamp(msg *ControlMessage) error</code></pre>
+<p>normalizeTimestamp usa o horário de recepção quando o timestamp falta ou se
+afasta mais que MaxClockSkew do relógio do CM, e reescreve o timestamp no
+formato dos templates.
+<h4 id="Framework.occurrencesTable">func Framework.occurrencesTable</h4>
+<pre><code class="go">func (f *Framework) occurrencesTable() (TableData, error)</code></pre>
+<p>occurrencesTable devolve RANKPIDegradationOccurences na visão de ImCD8.
+Registros que não decodificam são omitidos.
+<h4 id="Framework.parameterGroupsLocked">func Framework.parameterGroupsLocked</h4>
+<pre><code class="go">func (f *Framework) parameterGroupsLocked() ([]ParameterGroup, error)</code></pre>
+<p>parameterGroupsLocked é ParameterGroups para quem já tem f.mu.
+<h4 id="Framework.rawTable">func Framework.rawTable</h4>
+<pre><code class="go">func (f *Framework) rawTable(name string) (TableData, error)</code></pre>
+<p>rawTable devolve os registros da tabela como estão gravados.
+<h4 id="Framework.record">func Framework.record</h4>
+<pre><code class="go">func (f *Framework) record(sigs []ConflictSignal)</code></pre>
+<p>record guarda os sinais no histórico (descartando os mais antigos acima de
+HistorySize) e os repassa ao signal handler.
+<h4 id="Framework.resolve">func Framework.resolve</h4>
+<pre><code class="go">func (f *Framework) resolve(msg ControlMessage, signals []ConflictSignal) Verdict</code></pre>
+<p>resolve consulta o CR Agent: primeiro as penalidades de conflitos implícitos
+em vigor, depois a resolução dos conflitos detectados agora.
+<h4 id="Framework.seedParameterGroups">func Framework.seedParameterGroups</h4>
+<pre><code class="go">func (f *Framework) seedParameterGroups() error</code></pre>
+<p>seedParameterGroups grava os PGs da configuração se a tabela estiver vazia;
+PGs já configurados pela operadora são preservados.
+<h3 id="GroupParameter">type GroupParameter</h3>
+<pre><code class="go">type GroupParameter struct {
+	ChangeTarget  string `json:&#34;changeTarget&#34;`
+	ParameterName string `json:&#34;parameterName&#34;`
+}</code></pre>
+<p>GroupParameter é um membro de um Parameter Group: o tipo de alvo e o nome
+do parâmetro.
+<h3 id="ImCDConfig">type ImCDConfig</h3>
+<pre><code class="go">type ImCDConfig struct {
+	// Disabled desliga o ImCD: os dados de PM são aceitos e ignorados (sem
+	// análise do PMon e sem sinal ImCD). A avaliação do artigo usa só DCD e
+	// ICD (&#34;ImCD is not applicable in the considered scenario&#34;).
+	Disabled bool
+	// Retention é quanto tempo uma mensagem de controle continua nas tabelas
+	// &#34;Recently changed&#34; depois de vencido o seu controlTimespan, para que dados
+	// de PM que cheguem com atraso ainda possam ser correlacionados com ela.
+	// Uma decisão é correlacionada com uma degradação de KPI quando estava em
+	// vigor no instante da degradação (timestamp &lt;= t &lt;= timestamp +
+	// controlTimespan), como nas mensagens de referência ImCD6/ImCD8.
+	Retention time.Duration
+	// OccurrenceWindow limita por quanto tempo uma ocorrência de degradação de
+	// KPI fica em RANKPIDegradationOccurences.
+	OccurrenceWindow time.Duration
+	// OccurrenceThreshold é o valor do contador de ocorrências que dispara ImCD9.
+	OccurrenceThreshold int
+	// MinDecisions é o número de mensagens de controle recentes sobre o mesmo
+	// parâmetro ou PG (de pelo menos dois xApps diferentes) a partir do qual o
+	// parâmetro conta como &#34;alterado por muitas mensagens&#34;.
+	MinDecisions int
+	// NodeScoped restringe a correlação aos alvos do nó da RAN que enviou os
+	// dados de PM: o próprio nó, ou o id do nó seguido de um separador (dados
+	// de PM do nó &#34;000-000-000&#34; correlacionam com decisões sobre a célula
+	// &#34;000-000-000-000001&#34;). Com false, toda decisão recente é considerada.
+	NodeScoped bool
+}</code></pre>
+<p>ImCDConfig ajusta a detecção de conflitos implícitos.
+<h3 id="KPIDefinition">type KPIDefinition</h3>
+<pre><code class="go">type KPIDefinition struct {
+	// Attribute é o nome do atributo de PM em ImCD1 (ex. &#34;AverageDLThroughputMbps&#34;).
+	Attribute string `json:&#34;attribute&#34;`
+	// KPI é o nome informado em ImCD6/ImCD9 (ex. &#34;AverageDLThroughput&#34;); se
+	// vazio, vale Attribute.
+	KPI string `json:&#34;kpi&#34;`
+	// HigherIsBetter é true para KPIs do tipo vazão e false para KPIs do tipo
+	// falha ou latência.
+	HigherIsBetter bool `json:&#34;higherIsBetter&#34;`
+}</code></pre>
+<p>KPIDefinition diz ao PMon como ler um atributo de PM.
+<h4 id="DefaultKPIs">func DefaultKPIs</h4>
+<pre><code class="go">func DefaultKPIs() []KPIDefinition</code></pre>
+<p>DefaultKPIs são os KPIs do template de PM de referência (ImCD1), com os nomes
+de ImCD6/ImCD9, mais a satisfação média dos UEs por célula do cenário NORI.
+<h3 id="KPIDegradationMessage">type KPIDegradationMessage</h3>
+<pre><code class="go">type KPIDegradationMessage struct {
+	ConflictingDecisions []ControlMessage `json:&#34;conflictingDecisions&#34;`
+}</code></pre>
+<p>KPIDegradationMessage é o objeto &quot;message&quot; de ImCD6.
+<h3 id="KPIDegradationRecord">type KPIDegradationRecord</h3>
+<pre><code class="go">type KPIDegradationRecord struct {
+	KPI                  string           `json:&#34;KPI&#34;`
+	Timestamp            string           `json:&#34;timestamp&#34;`
+	ConflictingDecisions []ControlMessage `json:&#34;conflictingDecisions&#34;`
+}</code></pre>
+<p>KPIDegradationRecord é a visão por registro devolvida por ImCD8 (o mesmo
+conteúdo de <a href="#KPIDegradationStored">KPIDegradationStored</a>, com as decisões no primeiro nível).
+<pre>{&quot;KPI&quot;: &quot;AverageDLThroughput&quot;, &quot;timestamp&quot;: &quot;...&quot;, &quot;conflictingDecisions&quot;: [...]}
+</pre>
+<h3 id="KPIDegradationStored">type KPIDegradationStored</h3>
+<pre><code class="go">type KPIDegradationStored struct {
+	KPI       string                `json:&#34;KPI&#34;`
+	Timestamp string                `json:&#34;timestamp&#34;`
+	Message   KPIDegradationMessage `json:&#34;message&#34;`
+}</code></pre>
+<p>KPIDegradationStored é o conteúdo gravado por ImCD6.
+<pre>{&quot;KPI&quot;: &quot;AverageDLThroughput&quot;, &quot;timestamp&quot;: &quot;...&quot;, &quot;message&quot;: {&quot;conflictingDecisions&quot;: [...]}}
+</pre>
+<h4 id="KPIDegradationStored.record">func KPIDegradationStored.record</h4>
+<pre><code class="go">func (s KPIDegradationStored) record() KPIDegradationRecord</code></pre>
+<p>record converte o conteúdo gravado por ImCD6 na visão de ImCD8.
+<h3 id="MemoryDatabase">type MemoryDatabase</h3>
+<pre><code class="go">type MemoryDatabase struct {
+	mu     sync.RWMutex
+	tables map[string]map[string]json.RawMessage
+}</code></pre>
+<p>MemoryDatabase é um <a href="#Database">Database</a> local ao processo, usado nos testes e para
+rodar o CMF sem o banco da Near-RT RIC (controls.db.backend = &quot;memory&quot;).
+Os dados se perdem quando o processo termina.
+<h4 id="NewMemoryDatabase">func NewMemoryDatabase</h4>
+<pre><code class="go">func NewMemoryDatabase() *MemoryDatabase</code></pre>
+<p>NewMemoryDatabase devolve um MemoryDatabase vazio.
+<h4 id="MemoryDatabase.FetchAll">func MemoryDatabase.FetchAll</h4>
+<pre><code class="go">func (d *MemoryDatabase) FetchAll(table string) ([]Record, error)</code></pre>
+<p>FetchAll implementa <a href="#Database">Database</a>. Devolve cópias dos conteúdos.
+<h4 id="MemoryDatabase.Remove">func MemoryDatabase.Remove</h4>
+<pre><code class="go">func (d *MemoryDatabase) Remove(table string, recordIDs ...string) error</code></pre>
+<p>Remove implementa <a href="#Database">Database</a>.
+<h4 id="MemoryDatabase.Store">func MemoryDatabase.Store</h4>
+<pre><code class="go">func (d *MemoryDatabase) Store(table, recordID string, content json.RawMessage) error</code></pre>
+<p>Store implementa <a href="#Database">Database</a>. O conteúdo é copiado: o chamador pode reutilizar
+o buffer.
+<h3 id="Option">type Option</h3>
+<pre><code class="go">type Option func(*Framework)</code></pre>
+<p>Option personaliza um <a href="#Framework">Framework</a> (padrão &quot;functional options&quot;).
+<h4 id="WithClock">func WithClock</h4>
+<pre><code class="go">func WithClock(now func() time.Time) Option</code></pre>
+<p>WithClock troca o relógio do sistema (usado nos testes).
+<h4 id="WithIDGenerator">func WithIDGenerator</h4>
+<pre><code class="go">func WithIDGenerator(g func() string) Option</code></pre>
+<p>WithIDGenerator troca o gerador de identificadores de registro (testes).
+<h4 id="WithSignalHandler">func WithSignalHandler</h4>
+<pre><code class="go">func WithSignalHandler(h func(ConflictSignal)) Option</code></pre>
+<p>WithSignalHandler registra uma função chamada a cada sinal de conflito
+(DCD5, ICD7, ImCD9), por exemplo para registrar em log.
+<h4 id="WithTracer">func WithTracer</h4>
+<pre><code class="go">func WithTracer(t Tracer) Option</code></pre>
+<p>WithTracer registra uma função que recebe cada passo do fluxo de mensagens.
+<h3 id="PMAttribute">type PMAttribute</h3>
+<pre><code class="go">type PMAttribute struct {
+	Name  string `json:&#34;name&#34;`
+	Value string `json:&#34;value&#34;`
+}</code></pre>
+<p>PMAttribute é o valor de um contador ou KPI (sempre como texto).
+<h3 id="PMData">type PMData</h3>
+<pre><code class="go">type PMData struct {
+	Source PMSource `json:&#34;source&#34;`
+	Event  PMEvent  `json:&#34;event&#34;`
+}</code></pre>
+<p>PMData são os dados de gerência de desempenho (PM) informados por um nó da
+RAN e consumidos pelo PMon (ImCD1).
+<pre>{&quot;source&quot;: {&quot;name&quot;: &quot;CU-UP1&quot;, &quot;id&quot;: &quot;000-000-000&quot;},
+ &quot;event&quot;: {&quot;id&quot;: &quot;Perf00000001&quot;, &quot;timestamp&quot;: &quot;...&quot;, &quot;type&quot;: &quot;perfStream&quot;,
+           &quot;data&quot;: {&quot;attributes&quot;: [{&quot;name&quot;: &quot;AverageDLThroughputMbps&quot;, &quot;value&quot;: &quot;12&quot;}]}}}
+</pre>
+<h3 id="PMEvent">type PMEvent</h3>
+<pre><code class="go">type PMEvent struct {
+	ID        string      `json:&#34;id&#34;`
+	Timestamp string      `json:&#34;timestamp&#34;`
+	Type      string      `json:&#34;type&#34;`
+	Data      PMEventData `json:&#34;data&#34;`
+}</code></pre>
+<p>PMEvent é um relatório de PM.
+<h3 id="PMEventData">type PMEventData</h3>
+<pre><code class="go">type PMEventData struct {
+	Attributes []PMAttribute `json:&#34;attributes&#34;`
+}</code></pre>
+<p>PMEventData contém os atributos informados.
+<h3 id="PMSource">type PMSource</h3>
+<pre><code class="go">type PMSource struct {
+	Name string `json:&#34;name&#34;`
+	ID   string `json:&#34;id&#34;`
+}</code></pre>
+<p>PMSource identifica o nó da RAN que enviou os dados de PM.
+<h3 id="PMon">type PMon</h3>
+<pre><code class="go">type PMon struct {
+	cfg  PMonConfig
+	kpis map[string]KPIDefinition // atributo -&gt; definição
+
+	mu        sync.Mutex
+	baselines map[string]*baseline // &#34;&lt;nó&gt;\x00&lt;atributo&gt;&#34; -&gt; linha de base
+}</code></pre>
+<p>PMon é o componente de monitoração de desempenho. É seguro para uso concorrente.
+<h4 id="NewPMon">func NewPMon</h4>
+<pre><code class="go">func NewPMon(cfg PMonConfig) *PMon</code></pre>
+<p>NewPMon cria um PMon para os KPIs de cfg.
+<h4 id="PMon.Analyse">func PMon.Analyse</h4>
+<pre><code class="go">func (p *PMon) Analyse(pm PMData, now time.Time) []Degradation</code></pre>
+<p>Analyse processa um relatório de PM (ImCD1) e devolve as degradações de KPI
+que ele contém. Atributos que não são KPIs configurados, ou cujo valor não é
+um número finito, são ignorados. O instante de cada degradação é o timestamp
+do relatório; se ele não puder ser lido, vale now.
+<h4 id="PMon.baselineOf">func PMon.baselineOf</h4>
+<pre><code class="go">func (p *PMon) baselineOf(node, attribute string) *baseline</code></pre>
+<p>baselineOf devolve (criando se preciso) a linha de base de (nó, atributo);
+p.mu deve estar travado.
+<h4 id="PMon.degraded">func PMon.degraded</h4>
+<pre><code class="go">func (p *PMon) degraded(def KPIDefinition, v, base float64) bool</code></pre>
+<p>degraded informa se v se afasta de base, no sentido pior do KPI, mais que o
+limiar relativo. Uma linha de base zero nunca indica degradação (o desvio
+relativo não é definido).
+<h4 id="PMon.observe">func PMon.observe</h4>
+<pre><code class="go">func (p *PMon) observe(b *baseline, def KPIDefinition, v float64) (Degradation, bool)</code></pre>
+<p>observe incorpora a amostra v à linha de base b. Durante o aquecimento a
+linha de base é a média simples das amostras; depois, uma amostra degradada
+é devolvida (sem atualizar a linha de base) e as demais atualizam a EWMA.
+<h3 id="PMonConfig">type PMonConfig</h3>
+<pre><code class="go">type PMonConfig struct {
+	KPIs []KPIDefinition
+	// DegradationThreshold é o desvio relativo, no sentido pior, considerado
+	// significativo; 0.1 = 10 %.
+	DegradationThreshold float64
+	// WarmupSamples é o número de amostras usadas para formar a linha de base
+	// antes que qualquer degradação possa ser sinalizada.
+	WarmupSamples int
+	// EWMAAlpha é o peso de uma amostra nova (não degradada) na linha de base.
+	EWMAAlpha float64
+}</code></pre>
+<p>PMonConfig ajusta o detector de degradação.
+<h3 id="ParameterGroup">type ParameterGroup</h3>
+<pre><code class="go">type ParameterGroup struct {
+	GroupName  string           `json:&#34;groupName&#34;`
+	Parameters []GroupParameter `json:&#34;parameters&#34;`
+}</code></pre>
+<p>ParameterGroup (PG) é um conjunto de parâmetros que influenciam a mesma área
+de operação da RAN; é o conteúdo de um registro de ParameterGroups (ICD3,
+ImCD5). Os grupos são configurados pela operadora (MNO).
+<pre>{&quot;groupName&quot;: &quot;CellAffectHandoverBoundary&quot;, &quot;parameters&quot;: [{&quot;changeTarget&quot;: &quot;Cell&quot;, &quot;parameterName&quot;: &quot;TxPower&quot;}]}
+</pre>
+<h4 id="DefaultParameterGroups">func DefaultParameterGroups</h4>
+<pre><code class="go">func DefaultParameterGroups() []ParameterGroup</code></pre>
+<p>DefaultParameterGroups são os Parameter Groups do template de referência
+(ICD3), com o grupo da fronteira de handover estendido com os parâmetros do
+MRO usados na avaliação do artigo (histerese e time-to-trigger do handover,
+que junto com o CIO escrito pelo MLB definem a fronteira de handover).
+<h4 id="ParameterGroup.Contains">func ParameterGroup.Contains</h4>
+<pre><code class="go">func (g ParameterGroup) Contains(kind, name string) bool</code></pre>
+<p>Contains informa se o grupo inclui o parâmetro name para o tipo de alvo
+kind. A comparação do tipo de alvo ignora maiúsculas e minúsculas.
+<h3 id="ParameterGroupChanges">type ParameterGroupChanges</h3>
+<pre><code class="go">type ParameterGroupChanges struct {
+	GroupName string           `json:&#34;groupName&#34;`
+	Messages  []ControlMessage `json:&#34;messages&#34;`
+}</code></pre>
+<p>ParameterGroupChanges é a visão por grupo devolvida pelo passo ICD6.
+<pre>{&quot;groupName&quot;: &quot;CellAffectHandoverBoundary&quot;, &quot;messages&quot;: [{...}, {...}]}
+</pre>
+<h3 id="Record">type Record</h3>
+<pre><code class="go">type Record struct {
+	RecordID string          `json:&#34;recordId&#34;`
+	Content  json.RawMessage `json:&#34;content&#34;`
+}</code></pre>
+<p>Record é um registro de uma tabela: o identificador e o conteúdo JSON.
+<h4 id="groupView">func groupView</h4>
+<pre><code class="go">func groupView(changes []groupChange, groups []ParameterGroup) []Record</code></pre>
+<p>groupView converte as alterações achatadas em registros de ICD6
+({&quot;groupName&quot;: ..., &quot;messages&quot;: [...]}): um registro por grupo, na ordem
+das definições de PG (grupos desconhecidos vêm depois, em ordem alfabética),
+com as mensagens da mais nova para a mais antiga.
+<h3 id="StoreRequest">type StoreRequest</h3>
+<pre><code class="go">type StoreRequest struct {
+	Command  string          `json:&#34;command&#34;`
+	Table    string          `json:&#34;table&#34;`
+	RecordID string          `json:&#34;recordId,omitempty&#34;`
+	Content  json.RawMessage `json:&#34;content&#34;`
+}</code></pre>
+<p>StoreRequest é uma escrita no banco da Near-RT RIC (DCD2, ICD4, ImCD6).
+<pre>{&quot;command&quot;: &quot;Store&quot;, &quot;table&quot;: &quot;RecentlyChangedParameters&quot;, &quot;recordId&quot;: &quot;1&quot;, &quot;content&quot;: {...}}
+</pre>
+<h3 id="TableData">type TableData</h3>
+<pre><code class="go">type TableData struct {
+	Table     string   `json:&#34;table&#34;`
+	Timestamp string   `json:&#34;timestamp&#34;`
+	Records   []Record `json:&#34;records&#34;`
+}</code></pre>
+<p>TableData é a resposta a um FetchAll (DCD4, ICD3, ICD6, ImCD3, ImCD5, ImCD8).
+<pre>{&quot;table&quot;: &quot;...&quot;, &quot;timestamp&quot;: &quot;...&quot;, &quot;records&quot;: [{&quot;recordId&quot;: &quot;0&quot;, &quot;content&quot;: {...}}]}
+</pre>
+<h3 id="Tracer">type Tracer</h3>
+<pre><code class="go">type Tracer func(step string, message interface{})</code></pre>
+<p>Tracer recebe cada passo do fluxo de mensagens do CMF: o rótulo do passo
+(por exemplo &quot;DCD2&quot;) e a mensagem trocada naquele passo.
+<h3 id="Verdict">type Verdict</h3>
+<pre><code class="go">type Verdict struct {
+	Allowed   bool             `json:&#34;allowed&#34;`             // a decisão pode ir para a RAN?
+	Reason    string           `json:&#34;reason,omitempty&#34;`    // motivo do bloqueio
+	RecordID  string           `json:&#34;recordId,omitempty&#34;`  // id da decisão no banco
+	Conflicts []ConflictSignal `json:&#34;conflicts,omitempty&#34;` // conflitos detectados
+}</code></pre>
+<p>Verdict é a decisão do CR Agent sobre uma mensagem de controle; é também a
+resposta JSON de /ric/v1/cmf/evaluate.
+<h3 id="baseline">type baseline</h3>
+<pre><code class="go">type baseline struct {
+	samples int     // amostras já incorporadas
+	value   float64 // média (durante o aquecimento) ou EWMA
+}</code></pre>
+<p>baseline é a linha de base de um par (nó, atributo).
+<h3 id="groupChange">type groupChange</h3>
+<pre><code class="go">type groupChange struct {
+	recordID string
+	group    string
+	msg      ControlMessage
+	at       time.Time
+}</code></pre>
+<p>groupChange é uma entrada de RecentlyChangedParameterGroups, achatada: uma
+por grupo em que a mensagem foi anotada.
+<h3 id="occurrence">type occurrence</h3>
+<pre><code class="go">type occurrence struct {
+	id string
+	v  KPIDegradationRecord
+	at time.Time
+}</code></pre>
+<p>occurrence é um registro de RANKPIDegradationOccurences decodificado.
+<h4 id="matchingOccurrences">func matchingOccurrences</h4>
+<pre><code class="go">func matchingOccurrences(occs []occurrence, kpi, sig string) []occurrence</code></pre>
+<p>matchingOccurrences é o contador do ImCD: as ocorrências do mesmo KPI
+correlacionadas com as mesmas decisões de xApp (mesma assinatura).
+<h3 id="storedDecision">type storedDecision</h3>
+<pre><code class="go">type storedDecision struct {
+	recordID string
+	msg      ControlMessage
+	at       time.Time // instante da decisão (timestamp da mensagem)
+}</code></pre>
+<p>storedDecision é um registro de RecentlyChangedParameters já decodificado.
+<h4 id="indirectConflicts">func indirectConflicts</h4>
+<pre><code class="go">func indirectConflicts(changes []groupChange, group, recordID string, msg ControlMessage, now time.Time) []storedDecision</code></pre>
+<p>indirectConflicts seleciona, entre as alterações recentes do grupo group,
+as decisões em vigor de outros xApps sobre o mesmo alvo e outro parâmetro.
+<hr><p class="files">Arquivos: <code>cdagent.go, cragent.go, database.go, doc.go, framework.go, messages.go, pmon.go</code></p>
+
+</main>
+<footer>Gerado a partir dos comentários do código. Não edite à mão: rode o gerador de novo.</footer>
+</body>
+</html>

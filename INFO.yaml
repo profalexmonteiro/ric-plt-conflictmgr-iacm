@@ -1,0 +1,56 @@
+---
+project: 'ric_plt_conflictmgr'
+project_creation_date: '2023-09-22'
+project_category: ''
+lifecycle_state: 'Incubation'
+project_lead: &oran_ric_plt_conflictmgr_ptl
+    name: 'Abdulwahid W'
+    email: 'abdulwahid.w@nokia.com'
+    id: 'wahidw'
+    company: 'Nokia'
+    timezone: 'Asia/Kolkata'
+primary_contact: *oran_ric_plt_conflictmgr_ptl
+issue_tracking:
+    type: 'jira'
+    url: 'https://jira.o-ran-sc.org/projects/'
+    key: 'RIC'
+mailing_list:
+    type: 'groups.io'
+    url: 'main@lists.o-ran-sc.org'
+    tag: '[]'
+realtime_discussion:
+    type: 'NA'
+    server: 'NA'
+    channel: 'NA'
+meetings:
+    - type: 'gotomeeting+irc'
+      agenda: 'https://wiki.o-ran-sc.org/display/'
+      url: ''
+      server: 'freenode.net'
+      channel: '#oran'
+      repeats: ''
+      time: ''
+repositories:
+    - ric-plt/conflictmgr
+committers:
+    - <<: *oran_ric_plt_conflictmgr_ptl
+    - name: 'Gunja Rastogi'
+      email: 'gunja.rastogi@capgemini.com'
+      company: 'CapGemini'
+      id: 'gunjarastogi'
+      timezone: 'Asia/Kolkata'
+    - name: 'Ruchita Gupta'
+      email: 'ruchita.gupta@capgemini.com'
+      company: 'CapGemini'
+      id: 'ruchitagupta5000'
+      timezone: 'Asia/Kolkata'
+tsc:
+    # yamllint disable rule:line-length
+    approval: 'https://wiki.o-ran-sc.org/display/TOC'
+    changes:
+        - type: 'promotion'
+          name: 'Gunja Rastogi'
+          link: ''
+        - type: 'promotion'
+          name: 'Ruchita Gupta'
+          link: ''

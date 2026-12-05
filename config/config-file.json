@@ -1,0 +1,125 @@
+{
+    "name": "conflictmgr",
+    "version": "1.0.0",
+    "messaging": {
+        "ports": [
+            {
+                "name": "http",
+                "container": "conflictmgr",
+                "port": 8080,
+                "description": "REST interface of the CMF"
+            },
+            {
+                "name": "rmrroute",
+                "container": "conflictmgr",
+                "port": 4561,
+                "description": "rmr route port"
+            },
+            {
+                "name": "rmrdata",
+                "container": "conflictmgr",
+                "port": 4560,
+                "description": "rmr data port"
+            }
+        ]
+    },
+    "logger": {
+        "level": 3
+    },
+    "controls": {
+        "logger": {
+            "level": 3
+        },
+        "db": {
+            "backend": "sdl",
+            "namespace": "conflictmgr"
+        },
+        "cmf": {
+            "mode": "intent_aware_origin_cmf",
+            "priority": [
+                "MRO"
+            ],
+            "defaultControlTimespanMs": 500,
+            "maxClockSkewMs": 60000,
+            "historySize": 256,
+            "parameterGroups": [
+                {
+                    "groupName": "CellAffectQoS",
+                    "parameters": [
+                        {
+                            "changeTarget": "Cell",
+                            "parameterName": "TxPower"
+                        },
+                        {
+                            "changeTarget": "Cell",
+                            "parameterName": "ElectricalTilt"
+                        }
+                    ]
+                },
+                {
+                    "groupName": "CellAffectHandoverBoundary",
+                    "parameters": [
+                        {
+                            "changeTarget": "Cell",
+                            "parameterName": "ElectricalTilt"
+                        },
+                        {
+                            "changeTarget": "Cell",
+                            "parameterName": "HOMeasurementOffset"
+                        },
+                        {
+                            "changeTarget": "Cell",
+                            "parameterName": "TxPower"
+                        },
+                        {
+                            "changeTarget": "Cell",
+                            "parameterName": "HOHysteresis"
+                        },
+                        {
+                            "changeTarget": "Cell",
+                            "parameterName": "HOTimeToTrigger"
+                        }
+                    ]
+                }
+            ]
+        },
+        "results": {
+            "enabled": true,
+            "directory": "results",
+            "xapps": [
+                "MRO",
+                "MLB"
+            ],
+            "usersPerBS": 20,
+            "cells": [
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7",
+                "8",
+                "9",
+                "10",
+                "11",
+                "12",
+                "13",
+                "14",
+                "15",
+                "16",
+                "17",
+                "18",
+                "19"
+            ],
+            "sampling": "timer",
+            "sampleIntervalMs": 1000,
+            "pingPongPeriodMs": 10000,
+            "initial": {
+                "cio": 0.0,
+                "hyst": 1.0,
+                "ttt": 0.08
+            }
+        }
+    }
+}

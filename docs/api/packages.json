@@ -1,0 +1,51 @@
+[
+  {
+    "name": "cmf",
+    "import_path": "conflict-manager/cmf",
+    "dir": "cmf",
+    "synopsis": "Package cmf implementa o Conflict Mitigation Framework (CMF), o componente CM (Conflict Management) da Near-RT RIC descrito por C. Adamczyk e A. Kliks, \"Conflict Mitigation Framework and Conflict Detection in O-RAN Near-RT RIC\", IEEE Communications Magazine, dez. 2023 (DOI 10.1109/MCOM.018.2200752).",
+    "file": "cmf"
+  },
+  {
+    "name": "config",
+    "import_path": "conflict-manager/config",
+    "dir": "config",
+    "synopsis": "Package config lê a configuração do Conflict Manager, que fica na seção \"controls\" do arquivo de configuração do xapp-frame (ver config/config-file.json e helm/conflictmgr/values.yaml).",
+    "file": "config"
+  },
+  {
+    "name": "constants",
+    "import_path": "conflict-manager/constants",
+    "dir": "constants",
+    "synopsis": "Package constants reúne as constantes compartilhadas pelos pacotes do Conflict Manager: as rotas da API REST, os tipos de recurso das requisições de E2 guidance (herdadas da Fase 1 do Conflict Manager da O-RAN SC) e o controlTimespan padrão dessas requisições.",
+    "file": "constants"
+  },
+  {
+    "name": "csvresults",
+    "import_path": "conflict-manager/csvresults",
+    "dir": "csvresults",
+    "synopsis": "Package csvresults grava os arquivos CSV de resultados da avaliação do CMF de Adamczyk \u0026 Kliks, exatamente no layout do diretório \"simulation_results\" do repositório suplementar (https://github.com/czezy/O-RAN_CMF_CM2023):",
+    "file": "csvresults"
+  },
+  {
+    "name": "main",
+    "import_path": "conflict-manager/main",
+    "dir": "main",
+    "synopsis": "Comando conflictmgr: o Conflict Manager, componente CM da Near-RT RIC.",
+    "file": "main"
+  },
+  {
+    "name": "procedures",
+    "import_path": "conflict-manager/procedures",
+    "dir": "procedures",
+    "synopsis": "Package procedures expõe a API REST do Conflict Manager (componente CM da Near-RT RIC). As rotas são registradas no servidor HTTP do xapp-frame (porta 8080, Service service-ricplt-conflictmgr-http.ricplt):",
+    "file": "procedures"
+  },
+  {
+    "name": "sdlstore",
+    "import_path": "conflict-manager/sdlstore",
+    "dir": "sdlstore",
+    "synopsis": "Package sdlstore implementa o banco de dados do CMF ([cmf.Database]) sobre a Shared Data Layer (SDL) da Near-RT RIC, isto é, sobre o Redis do dbaas.",
+    "file": "sdlstore"
+  }
+]

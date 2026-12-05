@@ -1,0 +1,8 @@
+# Everything here runs on the Linux VM of the Near-RT RIC: keep LF even in a
+# Windows checkout (core.autocrlf=true would turn the scripts into CRLF, bash
+# then fails with $'\r' and the NORI patch no longer applies).
+* text=auto eol=lf
+*.patch -text
+*.png binary
+*.jpg binary
+*.pdf binary
