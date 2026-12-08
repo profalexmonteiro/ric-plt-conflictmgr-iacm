@@ -6,3 +6,5 @@
 *.png binary
 *.jpg binary
 *.pdf binary
+# Reference CSVs from the CMF simulator: CRLF kept byte for byte (csvresults/results_test.go).
+csvresults/testdata/** -text
