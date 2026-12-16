@@ -1,0 +1,67 @@
+// Extraído de O-RAN.WG3.TS.RICAPI-R005-v03.00 (6.3.4.2.2.3). Só a linha go_package
+// foi acrescentada; o restante é o texto da especificação.
+syntax = "proto3";
+
+package ricapi.e2_control_api_grpc.v1;
+
+option go_package = "conflict-manager/api/ricapi/e2controlv1";
+
+import "e2_related_apis_common_ies_ver_1_2_0.proto";
+import "near_rt_ric_apis_common_ies_ver_3_0_0.proto";
+
+// gRPC service and rpc definition
+service E2_Control_API {
+	rpc E2ControlProc(E2ControlInitMsg) returns (E2ControlOutMsg) {};
+}
+
+message E2ControlInitMsg {
+	optional E2ControlRequest e2_control_request = 1;
+}
+
+message E2ControlOutMsg {
+    oneof type_of_message {
+        E2ControlSuccess e2_control_success = 1;
+        E2ControlReject e2_control_reject = 2;
+        E2ControlFailure e2_control_failure = 3;
+    }
+}
+
+// ---------------- messages of E2_Control_API ----------------
+// -------- messages of E2 Control procedure --------
+message E2ControlRequest {
+    optional near_rt_ric_apis_common_ies.v3.ProcedureTransactionId procedure_transaction_id = 1;
+    optional near_rt_ric_apis_common_ies.v3.GlobalE2NodeId global_e2_node_id = 2;
+    optional near_rt_ric_apis_common_ies.v3.RanFunctionId ran_function_id = 3;
+    optional e2_related_apis_common_ies.v1.E2CallProcessId e2_call_process_id = 4;
+    optional e2_related_apis_common_ies.v1.E2ControlHeader e2_control_header = 5;
+    optional e2_related_apis_common_ies.v1.E2ControlMessage e2_control_message = 6;
+    optional e2_related_apis_common_ies.v1.E2ControlAckRequest e2_control_ack_request = 7;
+    optional uint32 e2_control_timer = 8;
+}
+
+message E2ControlSuccess {
+    optional near_rt_ric_apis_common_ies.v3.ProcedureTransactionId procedure_transaction_id = 1;
+    optional near_rt_ric_apis_common_ies.v3.GlobalE2NodeId global_e2_node_id = 2;
+    optional near_rt_ric_apis_common_ies.v3.RanFunctionId ran_function_id = 3;
+    optional e2_related_apis_common_ies.v1.E2CallProcessId e2_call_process_id = 4;
+    optional e2_related_apis_common_ies.v1.E2ControlOutcome e2_control_outcome = 5;
+}
+
+message E2ControlReject {
+    optional near_rt_ric_apis_common_ies.v3.ProcedureTransactionId procedure_transaction_id = 1;
+    optional near_rt_ric_apis_common_ies.v3.GlobalE2NodeId global_e2_node_id = 2;
+    optional near_rt_ric_apis_common_ies.v3.RanFunctionId ran_function_id = 3;
+    optional e2_related_apis_common_ies.v1.Cause cause = 4;
+    optional e2_related_apis_common_ies.v1.CriticalityDiagnostics criticality_diagnostics = 5;
+
+}
+
+message E2ControlFailure {
+    optional near_rt_ric_apis_common_ies.v3.ProcedureTransactionId procedure_transaction_id = 1;
+    optional near_rt_ric_apis_common_ies.v3.GlobalE2NodeId global_e2_node_id = 2;
+    optional near_rt_ric_apis_common_ies.v3.RanFunctionId ran_function_id = 3;
+    optional e2_related_apis_common_ies.v1.E2CallProcessId e2_call_process_id = 4;
+    optional e2_related_apis_common_ies.v1.E2ControlOutcome e2_control_outcome = 5;
+    optional e2_related_apis_common_ies.v1.Cause cause = 6;
+    optional e2_related_apis_common_ies.v1.CriticalityDiagnostics criticality_diagnostics = 7;
+}

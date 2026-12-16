@@ -36,7 +36,8 @@ spec:
                 name: configmap-{{ include "conflictmgr.ns" . }}-conflictmgr-env
             - configMapRef:
                 name: {{ .Values.conflictmgr.dbaasConfigMap }}
-          {{- if or .Values.conflictmgr.controls.cmf.intent.cycleOnly .Values.conflictmgr.evidenceTLS.secretName }}
+          {{- $c := .Values.conflictmgr }}
+          {{- if or $c.controls.cmf.intent.cycleOnly $c.evidenceTLS.secretName $c.apiTLS.secretName $c.controls.cmf.e2control.enabled }}
           env:
             {{- if .Values.conflictmgr.controls.cmf.intent.cycleOnly }}
             - name: IACM_CYCLE_LISTEN
@@ -64,6 +65,31 @@ spec:
             - name: IACM_EVIDENCE_CLIENT_CA
               value: /etc/iacm/evidence/client-ca.crt
             {{- end }}
+            {{- if $c.apiTLS.secretName }}
+            - name: IACM_API_TLS_LISTEN
+              value: {{ printf ":%v" $c.apiTLS.port | quote }}
+            - name: IACM_API_TLS_CERT
+              value: /etc/iacm/api/tls.crt
+            - name: IACM_API_TLS_KEY
+              value: /etc/iacm/api/tls.key
+            - name: IACM_API_CLIENT_CA
+              value: /etc/iacm/api/client-ca.crt
+            {{- if $c.apiTLS.oauthKey }}
+            - name: IACM_OAUTH_KEY_FILE
+              value: /etc/iacm/api/oauth-key.hex
+            {{- end }}
+            {{- end }}
+            {{- if $c.controls.cmf.e2control.enabled }}
+            - name: IACM_E2CONTROL_LISTEN
+              value: {{ printf ":%v" $c.e2control.port | quote }}
+            {{- if $c.controls.cmf.e2control.awaitAck }}
+            # Rota 12041/12042 (e2term -> CM), registrada pelo CM no rtmgr
+            - name: IACM_RTMGR_URL
+              value: {{ $c.e2control.rtmgrUrl | quote }}
+            - name: IACM_RMR_ENDPOINT
+              value: {{ printf "service-%s-conflictmgr-rmr.%s:%v" (include "conflictmgr.ns" .) (include "conflictmgr.ns" .) $c.ports.rmrData | quote }}
+            {{- end }}
+            {{- end }}
           {{- end }}
           ports:
             {{- if .Values.conflictmgr.controls.cmf.intent.cycleOnly }}
@@ -73,6 +99,14 @@ spec:
             {{- if .Values.conflictmgr.evidenceTLS.secretName }}
             - name: evidence-https
               containerPort: {{ .Values.conflictmgr.evidenceTLS.port }}
+            {{- end }}
+            {{- if .Values.conflictmgr.apiTLS.secretName }}
+            - name: api-https
+              containerPort: {{ .Values.conflictmgr.apiTLS.port }}
+            {{- end }}
+            {{- if .Values.conflictmgr.controls.cmf.e2control.enabled }}
+            - name: e2control-grpc
+              containerPort: {{ .Values.conflictmgr.e2control.port }}
             {{- end }}
             - name: http
               containerPort: {{ .Values.conflictmgr.ports.http }}
@@ -91,10 +125,19 @@ spec:
               mountPath: /etc/iacm/evidence
               readOnly: true
             {{- end }}
+            {{- if .Values.conflictmgr.apiTLS.secretName }}
+            - name: api-tls
+              mountPath: /etc/iacm/api
+              readOnly: true
+            {{- end }}
             - name: config
               mountPath: /opt/ric/config
             - name: results
               mountPath: {{ .Values.conflictmgr.resultsHostPath }}
+            {{- with .Values.conflictmgr.securityLogHostPath }}
+            - name: security-log
+              mountPath: {{ . }}
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /ric/v1/health/alive
@@ -118,6 +161,12 @@ spec:
           secret:
             secretName: {{ .Values.conflictmgr.evidenceTLS.secretName | quote }}
         {{- end }}
+        {{- if .Values.conflictmgr.apiTLS.secretName }}
+        - name: api-tls
+          secret:
+            secretName: {{ .Values.conflictmgr.apiTLS.secretName | quote }}
+            defaultMode: 0400
+        {{- end }}
         - name: config
           configMap:
             name: configmap-{{ include "conflictmgr.ns" . }}-conflictmgr-appconfig
@@ -125,3 +174,9 @@ spec:
           hostPath:
             path: {{ .Values.conflictmgr.resultsHostPath }}
             type: DirectoryOrCreate
+        {{- with .Values.conflictmgr.securityLogHostPath }}
+        - name: security-log
+          hostPath:
+            path: {{ . }}
+            type: DirectoryOrCreate
+        {{- end }}

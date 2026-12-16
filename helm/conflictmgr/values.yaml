@@ -8,7 +8,8 @@
 conflictmgr:
   image:
     registry: 127.0.0.1:5001
-    name: conflictmgr
+    # Nome próprio: o O-RAN_CMF_NORI publica "conflictmgr" no mesmo registro.
+    name: conflictmgr-iacm
     tag: 1.0.0
   imagePullPolicy: Always
   replicaCount: 1
@@ -25,7 +26,26 @@ conflictmgr:
     secretName: ""
     observerURI: ""
     port: 8444
+  # WP1: listener mTLS (TLS 1.3) de todas as rotas REST. O secret traz tls.crt,
+  # tls.key e client-ca.crt (CA que emite os certificados dos xApps com o xApp ID
+  # em urn:uuid) e, com oauthKey: true, oauth-key.hex (32 a 64 bytes em hexa).
+  # Obrigatório com controls.cmf.security.mode=enforce ou e2control.enabled
+  # fora do modo off.
+  apiTLS:
+    secretName: ""
+    port: 8445
+    oauthKey: false
+  # WP7: porta gRPC da E2_Control_API e destino RMR dos RIC Control (12040).
+  e2control:
+    port: 50051
+    e2termRmr: service-ricplt-e2term-rmr-alpha.ricplt:38000
+    # API de rotas dinâmicas do rtmgr (controls.cmf.e2control.awaitAck)
+    rtmgrUrl: http://service-ricplt-rtmgr-http.ricplt:3800/ric/v1
   resultsHostPath: /var/lib/conflictmgr/results
+  # Diretório do nó, montado no mesmo caminho, para o log de segurança
+  # (controls.cmf.security.auditFile deve ficar dentro dele). Separado dos
+  # resultados, que o O-RAN_CMF_NORI grava no mesmo resultsHostPath.
+  securityLogHostPath: /var/lib/conflictmgr-iacm
   logLevel: 3
   # Anotação do pod; deploy/deploy.sh define um valor novo a cada execução para reiniciar o pod uma vez.
   deployId: ""
@@ -35,6 +55,47 @@ conflictmgr:
       namespace: conflictmgr
     cmf:
       mode: intent_aware_origin_cmf
+      # WP6: detecção indireta guiada pelos parameterGroups (false reproduz as campanhas).
+      groupDetection: false
+      # WP1: controles do WG11. mode: "off" (padrão, comportamento anterior),
+      # "permissive" (HTTP e mTLS em paralelo, registrando quem usa HTTP) ou
+      # "enforce" (só mTLS). Use aspas: off sem aspas vira booleano no YAML.
+      security:
+        mode: "off"
+        # Uma entrada por xApp: xappId (UUID v4 do certificado), actor (source),
+        # operations, cells, parameters e e2Nodes ("*" concede todos).
+        authz: []
+        ranges:
+        - {parameter: HOMeasurementOffset, min: -24, max: 24}
+        - {parameter: HOHysteresis, min: 0, max: 15}
+        - {parameter: HOTimeToTrigger, min: 0, max: 5.12}
+        rate:
+          perSecond: 0
+          burst: 0
+        oauth:
+          required: false
+        auditFile: ""
+        # Rotação do auditFile (REQ-SEC-SLM-TESS-10/-11/-12): por tamanho
+        # (auditMaxBytes, padrão 10 MiB) e em intervalos regulares contados de
+        # 00:00 UTC (auditRotateSeconds, 0 = desligada; 86400 = diária);
+        # auditKeep arquivos anteriores. Mudança na rotação vira evento
+        # log_rotation_configured.
+        auditMaxBytes: 10485760
+        auditRotateSeconds: 0
+        auditKeep: 1
+      # WP7: E2_Control_API gRPC (RICAPI 6.2.3) com imposição do veredito.
+      e2control:
+        enabled: false
+        ranFunctions: [300]
+        # nodes: [{gnbId: "1", cell: "1", ranName: "gnb_001_001_00000001"}]
+        nodes: []
+        # Esperar o RIC CONTROL ACKNOWLEDGE/FAILURE do E2 Node antes de
+        # responder ao xApp. Exige a rota 12041/12042 do e2term até o CM
+        # (deploy/rtmgr-routes.sh apply) e um E2 Node que responda em APER
+        # com o RICrequestID (no testbed: patches/e2sim do O-RAN_IACM_NORI).
+        awaitAck: false
+        # Espera quando o xApp não informa e2ControlTimer.
+        ackTimeoutMs: 1000
       intent:
         cycleOnly: false
         policies: []

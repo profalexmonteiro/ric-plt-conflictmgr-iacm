@@ -90,3 +90,37 @@ func TestResultsConfig(t *testing.T) {
 		t.Fatalf("%v %+v", on, r)
 	}
 }
+
+// As seções novas (WP1, WP6, WP7) chegam com as chaves em minúsculas, como o
+// viper as entrega.
+func TestParseComplianceSections(t *testing.T) {
+	raw := map[string]interface{}{"cmf": map[string]interface{}{
+		"groupdetection": true,
+		"security": map[string]interface{}{
+			"mode": "enforce",
+			"authz": []interface{}{map[string]interface{}{"xappid": "0b6f3a52-8d0e-4b4f-9a3c-6b1d2f0e7a11", "actor": "MRO",
+				"operations": []interface{}{"e2.control"}, "cells": []interface{}{"*"}}},
+			"ranges": []interface{}{map[string]interface{}{"parameter": "HOHysteresis", "min": 0, "max": 15}},
+			"oauth":  map[string]interface{}{"required": true, "tokenttlseconds": 60},
+		},
+		"e2control": map[string]interface{}{"enabled": true, "ranfunctions": []interface{}{300},
+			"nodes": []interface{}{map[string]interface{}{"gnbid": "1", "cell": "1", "ranname": "gnb_1"}}},
+	}}
+	c, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.CMF.Security
+	if s.Mode != "enforce" || len(s.Authz) != 1 || s.Authz[0].Actor != "MRO" || !s.OAuth.Required || s.OAuth.TokenTTLSeconds != 60 {
+		t.Fatalf("%+v", s)
+	}
+	if !c.FrameworkConfig().GroupDetection || !c.CMF.E2Control.Enabled || c.CMF.E2Control.Nodes[0].RanName != "gnb_1" {
+		t.Fatalf("%+v", c.CMF)
+	}
+	if _, err := Parse(map[string]interface{}{"cmf": map[string]interface{}{"security": map[string]interface{}{"mode": false}}}); err == nil {
+		t.Fatal("YAML boolean off accepted as security mode")
+	}
+	if _, err := Parse(map[string]interface{}{"cmf": map[string]interface{}{"security": map[string]interface{}{"mode": "strict"}}}); err == nil {
+		t.Fatal("unknown mode accepted")
+	}
+}

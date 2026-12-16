@@ -25,6 +25,10 @@ type IntentConfig struct {
 	Policies  []A1Envelope
 	Scopes    map[string][]string
 	Window    time.Duration
+	// ExtraParameters são aceitos nos escopos além dos três de handover;
+	// preenchido por New com os parâmetros de célula dos ParameterGroups
+	// quando a detecção guiada por grupos está ligada.
+	ExtraParameters map[string]bool `json:"-"`
 }
 
 func defaultIntentScopes() map[string][]string {
@@ -130,12 +134,12 @@ func newIntentState(cfg IntentConfig) (*intentState, error) {
 		scopes: make(map[string]map[string]bool), window: cfg.Window, sealed: cfg.CycleOnly,
 	}
 	for actor, params := range cfg.Scopes {
-		if !intentID.MatchString(actor) || len(params) > 3 {
+		if !intentID.MatchString(actor) || len(params) > 3+len(cfg.ExtraParameters) {
 			return nil, errors.New("invalid Intent-Aware actor scope")
 		}
 		scope := make(map[string]bool)
 		for _, p := range params {
-			if !handoverParam(p) || scope[p] {
+			if !(handoverParam(p) || cfg.ExtraParameters[p]) || scope[p] {
 				return nil, errors.New("invalid or repeated Intent-Aware parameter")
 			}
 			scope[p] = true
@@ -227,76 +231,151 @@ func (a *intentState) add(actor, cell, kind string, now time.Time) {
 
 // evaluateIntentControl runs under Framework.mu. NORI sends one parameter per
 // request. Receipt time is authoritative for decisions and throttling.
+//
+// A avaliação tem três etapas: assessIntentControl decide sem alterar estado,
+// observeIntentProposal registra a proposta e as evidências (também quando a
+// decisão é negativa) e commitIntentControl grava a decisão admitida.
 func (f *Framework) evaluateIntentControl(msg ControlMessage) (Verdict, error) {
 	a, now := f.intent, f.now()
-	value, valid := parseFinite(msg.TargetValue)
-	if !intentID.MatchString(msg.Source) || !intentID.MatchString(msg.TargetCell) || msg.Command != CommandModify || !handoverParam(msg.TargetParameter) ||
-		!valid || (msg.TargetParameter != "HOMeasurementOffset" && value < 0) {
-		return Verdict{}, fmt.Errorf("%w: Intent-Aware requires one finite, supported handover parameter for a cell", ErrInvalidMessage)
-	}
-	span, err := msg.Timespan()
-	if err != nil || span <= 0 {
-		return Verdict{}, fmt.Errorf("%w: positive controlTimespan required", ErrInvalidMessage)
+	value, err := f.validateIntentControl(msg)
+	if err != nil {
+		return Verdict{}, err
 	}
 	a.prune(now)
 	if len(a.db.proposals) >= intentCapacity || len(a.db.evidence) > intentCapacity-2 {
 		return Verdict{}, errors.New("Intent-Aware observation window at capacity")
 	}
-	key := intentActorCell{msg.Source, msg.TargetCell}
-	scope, registered := a.scopes[msg.Source]
-	if !registered {
-		a.add(msg.Source, msg.TargetCell, "unregistered_actor", now)
+	as := f.assessIntentControl(msg, value, now, intentSim{})
+	f.observeIntentProposal(as, now)
+	id := f.newID()
+	signals := as.signals(id, now)
+	v := Verdict{Reason: as.reason, Winner: as.winner, RecordID: id, Conflicts: signals}
+	if as.reason == "" {
+		if err := f.commitIntentControl(as, id, now); err != nil {
+			return Verdict{}, err
+		}
+		v.Allowed = true
 	}
-	deviation := registered && !scope[msg.TargetParameter]
-	for i := len(a.db.proposals) - 1; i >= 0; i-- {
+	f.record(signals)
+	return v, nil
+}
+
+// validateIntentControl confere a forma da proposta e devolve o valor numérico.
+func (f *Framework) validateIntentControl(msg ControlMessage) (float64, error) {
+	value, valid := parseFinite(msg.TargetValue)
+	if !intentID.MatchString(msg.Source) || !intentID.MatchString(msg.TargetCell) || msg.Command != CommandModify ||
+		!f.supportedParam(msg.TargetParameter) || !valid || (nonNegativeParam(msg.TargetParameter) && value < 0) {
+		if f.cd.groups == nil {
+			return 0, fmt.Errorf("%w: Intent-Aware requires one finite, supported handover parameter for a cell", ErrInvalidMessage)
+		}
+		return 0, fmt.Errorf("%w: Intent-Aware requires one finite parameter of a cell Parameter Group", ErrInvalidMessage)
+	}
+	span, err := msg.Timespan()
+	if err != nil || span <= 0 {
+		return 0, fmt.Errorf("%w: positive controlTimespan required", ErrInvalidMessage)
+	}
+	return value, nil
+}
+
+// supportedParam aceita os três parâmetros de handover e, com a detecção
+// guiada por grupos ligada, qualquer parâmetro de célula dos ParameterGroups.
+func (f *Framework) supportedParam(p string) bool {
+	return handoverParam(p) || (f.cd.groups != nil && f.cd.groups.has(TargetCell, p))
+}
+
+// nonNegativeParam lista os parâmetros que não aceitam valor negativo.
+func nonNegativeParam(p string) bool { return p == "HOHysteresis" || p == "HOTimeToTrigger" }
+
+// intentSim acumula o efeito das propostas anteriores de um mesmo pedido
+// atômico, ainda não gravadas, sobre a avaliação das seguintes.
+type intentSim struct {
+	deviated bool
+	accepted int
+}
+
+// intentAssessment é o resultado de assessIntentControl.
+type intentAssessment struct {
+	msg                   ControlMessage
+	value                 float64
+	registered, deviation bool
+	overlap               controlOverlap
+	reason, winner        string
+}
+
+// assessIntentControl decide sobre uma proposta sem alterar o estado do CM.
+func (f *Framework) assessIntentControl(msg ControlMessage, value float64, now time.Time, sim intentSim) intentAssessment {
+	a := f.intent
+	msg.Timestamp = FormatTimestamp(now)
+	as := intentAssessment{msg: msg, value: value}
+	scope, registered := a.scopes[msg.Source]
+	as.registered = registered
+	as.deviation = registered && !scope[msg.TargetParameter]
+	for i := len(a.db.proposals) - 1; i >= 0 && !as.deviation; i-- {
 		p := a.db.proposals[i]
 		if p.at.Before(a.db.bucket) {
 			break
 		}
 		if p.actor == msg.Source && p.cell == msg.TargetCell && p.param == msg.TargetParameter {
-			deviation = true
-			break
+			as.deviation = true
 		}
+	}
+	as.overlap = f.cd.detect(msg, value)
+	st := f.cr.standing(msg.Source, msg.TargetCell)
+	st.deviated = st.deviated || as.deviation || sim.deviated
+	st.accepted += sim.accepted
+	as.reason, as.winner = f.cr.decide(msg, as.overlap, registered, f.pmon.violating(msg.TargetCell, now, a.window), st, now)
+	return as
+}
+
+// observeIntentProposal registra a proposta e as evidências que ela gera.
+func (f *Framework) observeIntentProposal(as intentAssessment, now time.Time) {
+	a, msg := f.intent, as.msg
+	if !as.registered {
+		a.add(msg.Source, msg.TargetCell, "unregistered_actor", now)
 	}
 	a.db.proposals = append(a.db.proposals, intentProposal{msg.Source, msg.TargetCell, msg.TargetParameter, now})
-	if deviation {
+	if as.deviation {
 		a.add(msg.Source, msg.TargetCell, "conformance_deviation", now)
 	}
+}
 
-	msg.Timestamp = FormatTimestamp(now)
-	id := f.newID()
-	overlap := f.cd.detect(msg, value)
-	var signals []ConflictSignal
-	if len(overlap.direct) > 0 {
-		signals = append(signals, preActionSignal("DCD", "direct", "", overlap.direct, id, msg, now))
+// signals devolve os sinais pré-ação (DCD ou ICD) da proposta.
+func (as intentAssessment) signals(id string, now time.Time) []ConflictSignal {
+	if len(as.overlap.direct) > 0 {
+		return []ConflictSignal{preActionSignal("DCD", "direct", "", as.overlap.direct, id, as.msg, now)}
 	}
-	if len(overlap.indirect) > 0 && len(overlap.direct) == 0 {
-		signals = append(signals, preActionSignal("ICD", "indirect", handoverGroup, overlap.indirect, id, msg, now))
+	if len(as.overlap.indirect) > 0 {
+		group := as.overlap.group
+		if group == "" {
+			group = handoverGroup
+		}
+		return []ConflictSignal{preActionSignal("ICD", "indirect", group, as.overlap.indirect, id, as.msg, now)}
 	}
-	reason, winner := f.cr.decide(msg, overlap, registered, f.pmon.violating(msg.TargetCell, now, a.window), now)
-	v := Verdict{Reason: reason, Winner: winner, RecordID: id, Conflicts: signals}
-	if reason == "" {
-		if len(a.db.recent) >= intentCapacity {
-			return Verdict{}, errors.New("Intent-Aware decision window at capacity")
-		}
-		if err := f.pruneStoredControls(now); err != nil {
-			return Verdict{}, err
-		}
-		raw, err := json.Marshal(msg)
-		if err != nil {
-			return Verdict{}, err
-		}
-		if err := f.db.Store(TableRecentlyChangedParameters, id, raw); err != nil {
-			return Verdict{}, err
-		}
-		decision := storedDecision{recordID: id, msg: msg, at: now}
-		a.db.recent = append(a.db.recent, decision)
-		a.db.active[intentControlKey{msg.TargetParameter, msg.TargetCell}] = decision
-		a.db.accepted[key]++
-		v.Allowed = true
+	return nil
+}
+
+// commitIntentControl grava uma decisão admitida no banco e no estado.
+func (f *Framework) commitIntentControl(as intentAssessment, id string, now time.Time) error {
+	a, msg := f.intent, as.msg
+	if len(a.db.recent) >= intentCapacity {
+		return errors.New("Intent-Aware decision window at capacity")
 	}
-	f.record(signals)
-	return v, nil
+	if err := f.pruneStoredControls(now); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return err
+	}
+	if err := f.db.Store(TableRecentlyChangedParameters, id, raw); err != nil {
+		return err
+	}
+	decision := storedDecision{recordID: id, msg: msg, at: now}
+	a.db.recent = append(a.db.recent, decision)
+	a.db.active[intentControlKey{msg.TargetParameter, msg.TargetCell}] = decision
+	a.db.accepted[intentActorCell{msg.Source, msg.TargetCell}]++
+	f.notifyGuidanceChange(msg.TargetCell)
+	return nil
 }
 
 func intentSignal(kind, cell, origin string, now time.Time, actors []string) ConflictSignal {

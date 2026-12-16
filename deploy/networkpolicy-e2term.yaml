@@ -1,0 +1,34 @@
+# WP7, item 4: fecha o caminho direto xApp -> E2 Termination.
+#
+# Com a E2 Control API ligada, só a plataforma (namespace ricplt: submgr,
+# e2mgr, rtmgr e o conflictmgr) envia RMR ao e2term. Os xApps (namespace
+# ricxapp) continuam recebendo as indicações, que são conexões do e2term para
+# o xApp, mas não conseguem mais abrir conexão para a porta RMR do e2term e
+# enviar um RIC Control (12040) sem passar pelo CM.
+#
+# ATENÇÃO: só tem efeito com um CNI que imponha NetworkPolicy (Calico, Cilium,
+# Canal...). O flannel do testbed atual ignora a política sem erro: aplique-a e
+# verifique com conformance/e2term-path-check.sh antes de contar com ela.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: e2term-rmr-platform-only
+  namespace: ricplt
+spec:
+  podSelector:
+    matchLabels:
+      app: ricplt-e2term-alpha
+  policyTypes: [Ingress]
+  ingress:
+    # RMR (dados e rotas): só pods da plataforma.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ricplt
+      ports:
+        - {protocol: TCP, port: 38000}
+        - {protocol: TCP, port: 4561}
+    # SCTP do E2 (E2 Nodes, de fora do cluster) e métricas continuam abertos.
+    - ports:
+        - {protocol: SCTP, port: 36422}
+        - {protocol: TCP, port: 8088}

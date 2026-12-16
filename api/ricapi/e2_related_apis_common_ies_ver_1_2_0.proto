@@ -1,0 +1,281 @@
+// Extraído de O-RAN.WG3.TS.RICAPI-R005-v03.00 (6.3.4.2.3). Só a linha go_package
+// foi acrescentada; o restante é o texto da especificação.
+syntax = "proto3";
+
+package ricapi.e2_related_apis_common_ies.v1;
+
+option go_package = "conflict-manager/api/ricapi/e2iesv1";
+
+import "near_rt_ric_apis_common_ies_ver_3_0_0.proto";
+
+// ----------------------------- Information Elements -----------------------------
+// --------------E--------------
+// From E2AP Clause 9.2.11
+enum E2ActionType {
+    E2ACTION_TYPE_REPORT = 0;
+    E2ACTION_TYPE_INSERT = 1;
+    E2ACTION_TYPE_POLICY = 2;
+};
+
+// From E2AP Clause 9.2.21
+enum E2ControlAckRequest {
+    E2_CONTROL_ACK_REQUEST_NO_ACK = 0;
+    E2_CONTROL_ACK_REQUEST_ACK = 1;
+}
+
+// From E2AP Clause 9.2.15
+enum E2IndicationType {
+    E2_INDICATION_TYPE_REPORT = 0;
+    E2_INDICATION_TYPE_INSERT = 1;
+}
+
+// --------------C--------------
+message Cause {
+    oneof cause_group {
+        E2RelatedApiCause e2_related_api_cause = 1;
+        E2apCause e2ap_cause = 2;
+    }
+
+    message E2apCause {
+        oneof cause_group {
+            RicRequest ric_request = 1;
+            RicService ric_service = 2;
+            E2Node e2_node = 3;
+            Transport transport = 4;
+            Protocol protocol = 5;
+            Misc misc = 6;
+        }
+
+        enum E2Node {
+            E2NODE_COMPONENT_UNKNOWN = 0;
+        }
+
+        enum Misc {
+            CONTROL_PROCESSING_OVERLOAD = 0;
+            HARDWARE_FAILURE = 1;
+            OM_INTERVENTION = 2;
+            MISC_UNSPECIFIED = 3;
+        }
+
+        enum Protocol {
+            TRANSFER_SYNTAX_ERROR = 0;
+            ABSTRACT_SYNTAX_ERROR_REJECT = 1;
+            ABSTRACT_SYNTAX_ERROR_IGNORE_AND_NOTIFY = 2;
+            MESSAGE_NOT_COMPATIBLE_WITH_RECEIVER_STATE = 3;
+            SEMANTIC_ERROR = 4;
+            ABSTRACT_SYNTAX_ERROR_FALSELY_CONSTRUCTED_MESSAGE = 5;
+            PROTOCOL_UNSPECIFIED = 6;
+        }
+
+        enum RicRequest {
+            RAN_FUNCTION_ID_INVALID = 0;
+            ACTION_NOT_SUPPORTED = 1;
+            EXCESSIVE_ACTIONS = 2;
+            DUPLICATE_ACTION = 3;
+            DUPLICATE_EVENT_TRIGGER = 4;
+            FUNCTION_RESOURCE_LIMIT = 5;
+            REQUEST_ID_UNKNOWN = 6;
+            INCONSISTENT_ACTION_SUBSEQUENT_ACTION_SEQUENCE = 7;
+            CONTROL_MESSAGE_INVALID = 8;
+            RIC_CALL_PROCESS_ID_INVALID = 9;
+            CONTROL_TIMER_EXPIRED = 10;
+            CONTROL_FAILED_TO_EXECUTE = 11;
+            SYSTEM_NOT_READY = 12;
+            RIC_REQUEST_UNSPECIFIED = 13;
+        }
+
+        enum RicService {
+            RAN_FUNCTION_NOT_SUPPORTED = 0;
+            EXCESSIVE_FUNCTIONS = 1;
+            RIC_RESOURCE_LIMIT = 2;
+        }
+
+        enum Transport {
+            TRANSPORT_UNSPECIFIED = 0;
+            TRANSPORT_RESOURCE_UNAVAILABLE = 1;
+        }
+    }
+
+    message E2RelatedApiCause {
+        oneof cause_group {
+            ApplicationLayer  application_layer = 1;
+            Transport transport = 2;
+            Protocol protocol = 3;
+            Misc misc = 4;
+        }
+
+        enum ApplicationLayer {
+            APPLICATION_LAYER_UNSPECIFIED = 0;
+            GLOBAL_E2_NODE_ID_INVALID = 1;
+            E2_NODE_RESET_OR_DISCONNECTED = 2;
+            RAN_FUNCTION_ID_INVALID = 3;
+            ACTION_NOT_SUPPORTED = 4;
+            EXCESSIVE_ACTIONS = 5;
+            DUPLICATE_ACTION = 6;
+            E2_REQUEST_ID_UNKNOWN = 7;
+            CONTROL_CONFLICT = 8;
+            E2_INDICATION_UNKNOWN = 9;
+            E2AP_PROCEDURE_TIMEOUT = 10;
+            ESSENTIAL_FOR_OPERATION = 11;
+        }
+
+        enum Misc {
+            MISC_UNSPECIFIED = 0;
+            CONTROL_PROCESSING_OVERLOAD = 1;
+            HARDWARE_FAILURE = 2;
+            OM_INTERVENTION = 3;
+        }
+
+        enum Protocol {
+            PROTOCOL_UNSPECIFIED = 0;
+            TRANSFER_SYNTAX_ERROR = 1;
+            ABSTRACT_SYNTAX_ERROR_REJECT = 2;
+            ABSTRACT_SYNTAX_ERROR_IGNORE_AND_NOTIFY = 3;
+            MESSAGE_NOT_COMPATIBLE_WITH_RECEIVER_STATE = 4;
+            SEMANTIC_ERROR = 5;
+            ABSTRACT_SYNTAX_ERROR_FALSELY_CONSTRUCTED_MESSAGE = 6;
+        }
+
+        enum Transport {
+            TRANSPORT_UNSPECIFIED = 0;
+            TRANSPORT_RESOURCE_UNAVAILABLE = 1;
+        }
+    }
+}
+
+
+message CriticalityDiagnostics {
+    repeated IeCriticalityDiagnosticsItem ie_criticality_diagnostics_list = 1;
+
+    message IeCriticalityDiagnosticsItem {
+        optional IeCriticality ie_criticality = 1;
+        optional IeId ie_id = 2;
+        optional TypeOfError type_of_error = 3;
+    }
+
+    enum IeCriticality {
+        IE_CRITICALITY_REJECT = 0;
+        IE_CRITICALITY_IGNORE = 1;
+        IE_CRITICALITY_NOTIFY = 2;
+    }
+
+    enum IeId {
+        IE_ID_CAUSE = 0;
+        IE_ID_CRITICALITY_DIAGNOSTICS = 1;
+        IE_ID_E2_ACTION_ID = 2;
+        IE_ID_E2_ACTIONS_ADMITTED_LIST = 3;
+        IE_ID_E2_ACTIONS_NOT_ADMITTED_LIST = 4;
+        IE_ID_E2_CALL_PROCESS_ID = 5;
+        IE_ID_E2_CONTROL_ACK_REQUEST = 6;
+        IE_ID_E2_CONTROL_HEADER = 7;
+        IE_ID_E2_CONTROL_MESSAGE = 8;
+        IE_ID_E2_CONTROL_OUTCOME = 9;
+        IE_ID_E2_CONTROL_TIMER = 10;
+        IE_ID_E2_INDICATION_HEADER = 11;
+        IE_ID_E2_INDICATION_MESSAGE = 12;
+        IE_ID_E2_INDICATION_SN = 13;
+        IE_ID_E2_INDICATION_TYPE = 14;
+        IE_ID_E2_REQUEST_ID = 15;
+        IE_ID_E2_SUBSCRIPTION_DETAILS = 16;
+        IE_ID_GLOBAL_E2_NODE_ID = 17;
+        IE_ID_PROCEDURE_TRANSACTION_ID = 18;
+        IE_ID_RAN_FUNCTION_ID = 19;
+        IE_ID_SEQUENCE_OF_ACTIONS = 20;
+		IE_ID_E2_SUBSCRIPTION_TIMER = 21;
+		IE_ID_E2_SUBSCRIPTION_DELETE_TIMER = 22;
+    }
+
+    enum TypeOfError {
+        TYPE_OF_ERROR_NOT_UNDERSTOOD = 0;
+        TYPE_OF_ERROR_MISSING = 1;
+    }
+}
+
+
+// --------------E--------------
+message E2ActionDefinition {
+    optional bytes value = 1;
+};
+
+message E2ActionId {
+    optional uint32 value = 1;
+};
+
+message E2CallProcessId {
+    optional bytes value = 1;
+};
+
+message E2ControlHeader {
+    optional bytes value = 1;
+};
+
+message E2ControlMessage {
+    optional bytes value = 1;
+};
+
+message E2ControlOutcome {
+    optional bytes value = 1;
+};
+
+message E2EventTriggerDefinition {
+    optional bytes value = 1;
+};
+
+message E2IndicationHeader {
+    optional bytes value = 1;
+};
+
+message E2IndicationMessage {
+    optional bytes value = 1;
+};
+
+message E2IndicationSN {
+    optional uint32 value = 1;
+};
+
+message E2RequestId {
+    optional uint32 value = 1;
+};
+
+message E2QueryHeader {
+    optional bytes value = 1;
+};
+
+message E2QueryDefinition {
+    optional bytes value = 1;
+};
+
+message E2QueryOutcome {
+    optional bytes value = 1;
+};
+
+// From E2AP Clause 9.2.13
+message E2SubsequentAction {
+    optional SubsequentActionType subsequent_action_type = 1;
+    optional TimeToWait e2_time_to_wait = 2;
+
+    enum SubsequentActionType {
+        SUBSEQUENT_ACTION_TYPE_CONTINUE = 0;
+        SUBSEQUENT_ACTION_TYPE_WAIT = 1;
+    };
+
+    enum TimeToWait {
+        TIME_TO_WAIT_W1MS = 0;
+        TIME_TO_WAIT_W2MS = 1;
+        TIME_TO_WAIT_W5MS = 2;
+        TIME_TO_WAIT_W10MS = 3;
+        TIME_TO_WAIT_W20MS = 4;
+        TIME_TO_WAIT_W30MS = 5;
+        TIME_TO_WAIT_W40MS = 6;
+        TIME_TO_WAIT_W50MS = 7;
+        TIME_TO_WAIT_W100MS = 8;
+        TIME_TO_WAIT_W200MS = 9;
+        TIME_TO_WAIT_W500MS = 10;
+        TIME_TO_WAIT_W1S = 11;
+        TIME_TO_WAIT_W2S = 12;
+        TIME_TO_WAIT_W5S = 13;
+        TIME_TO_WAIT_W10S = 14;
+        TIME_TO_WAIT_W20S = 15;
+        TIME_TO_WAIT_W60S = 16;
+    }
+};

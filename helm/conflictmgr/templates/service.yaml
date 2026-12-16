@@ -18,6 +18,18 @@ spec:
       name: cycles-https
       targetPort: cycles-https
     {{- end }}
+    {{- if .Values.conflictmgr.apiTLS.secretName }}
+    - port: {{ .Values.conflictmgr.apiTLS.port }}
+      protocol: TCP
+      name: api-https
+      targetPort: api-https
+    {{- end }}
+    {{- if .Values.conflictmgr.controls.cmf.e2control.enabled }}
+    - port: {{ .Values.conflictmgr.e2control.port }}
+      protocol: TCP
+      name: e2control-grpc
+      targetPort: e2control-grpc
+    {{- end }}
     {{- if .Values.conflictmgr.evidenceTLS.secretName }}
     - port: {{ .Values.conflictmgr.evidenceTLS.port }}
       protocol: TCP

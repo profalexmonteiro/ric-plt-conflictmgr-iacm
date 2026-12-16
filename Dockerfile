@@ -30,8 +30,14 @@ WORKDIR /go/src/conflictmgr
 COPY go.sum go.sum
 COPY go.mod go.mod
 RUN go mod download
+COPY api api
 COPY cmf cmf
 COPY config config
+COPY conformance conformance
+COPY e2codec e2codec
+COPY e2control e2control
+COPY internal internal
+COPY security security
 COPY constants constants
 COPY csvresults csvresults
 COPY main main

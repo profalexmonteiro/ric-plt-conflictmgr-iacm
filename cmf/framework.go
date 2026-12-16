@@ -36,6 +36,11 @@ type Config struct {
 	ParameterGroups []ParameterGroup
 	// HistorySize limita a lista em memória dos sinais de conflito recentes.
 	HistorySize int
+	// GroupDetection liga a detecção indireta guiada pelas definições de
+	// ParameterGroups (WP6) e aceita os parâmetros de célula desses grupos.
+	// Desligada (padrão), a detecção usa a lista fixa dos três parâmetros de
+	// handover e reproduz os vereditos das campanhas anteriores.
+	GroupDetection bool
 }
 
 // DefaultParameterGroups são os Parameter Groups do template de referência
@@ -85,6 +90,14 @@ func WithIDGenerator(g func() string) Option { return func(f *Framework) { f.new
 // (DCD5, ICD7, ImCD9), por exemplo para registrar em log.
 func WithSignalHandler(h func(ConflictSignal)) Option { return func(f *Framework) { f.onSignal = h } }
 
+// WithGuidanceChangeHandler registra uma função chamada quando uma decisão
+// admitida muda a orientação que o CM daria para a célula (E2 Guidance
+// Modification, RICARCH §9.3.3.5). Roda sob o mutex do framework: não pode
+// chamar o Framework nem bloquear.
+func WithGuidanceChangeHandler(h func(cell string)) Option {
+	return func(f *Framework) { f.onGuidanceChange = h }
+}
+
 // WithCycleCommitHandler observes newly committed acknowledgements.
 // The handler runs under the framework lock and must not reenter it.
 func WithCycleCommitHandler(h func(CycleOperation, string)) Option {
@@ -95,13 +108,14 @@ func WithCycleCommitHandler(h func(CycleOperation, string)) Option {
 // a detecção é serializada por um mutex, porque ler o banco, comparar e gravar
 // precisa ser uma operação atômica.
 type Framework struct {
-	cfg           Config
-	db            Database
-	now           func() time.Time
-	trace         Tracer
-	newID         func() string
-	onSignal      func(ConflictSignal)
-	onCycleCommit func(CycleOperation, string)
+	cfg              Config
+	db               Database
+	now              func() time.Time
+	trace            Tracer
+	newID            func() string
+	onSignal         func(ConflictSignal)
+	onCycleCommit    func(CycleOperation, string)
+	onGuidanceChange func(cell string)
 
 	cd                 *CDAgent
 	cr                 *CRAgent
@@ -141,6 +155,16 @@ func New(db Database, cfg Config, opts ...Option) (*Framework, error) {
 	for _, o := range opts {
 		o(f)
 	}
+	if cfg.GroupDetection {
+		cfg.Intent.ExtraParameters = make(map[string]bool)
+		for _, g := range cfg.ParameterGroups {
+			for _, p := range g.Parameters {
+				if p.ChangeTarget == TargetCell {
+					cfg.Intent.ExtraParameters[p.ParameterName] = true
+				}
+			}
+		}
+	}
 	agent, err := newIntentState(cfg.Intent)
 	if err != nil {
 		return nil, err
@@ -158,6 +182,13 @@ func New(db Database, cfg Config, opts ...Option) (*Framework, error) {
 
 	if err := f.seedParameterGroups(); err != nil {
 		return nil, err
+	}
+	if cfg.GroupDetection {
+		groups, err := f.parameterGroupsLocked()
+		if err != nil {
+			return nil, err
+		}
+		f.cd.groups = newGroupIndex(groups)
 	}
 	if cfg.Intent.CycleOnly {
 		if err := f.configureJournal(cfg); err != nil {
@@ -444,7 +475,20 @@ func (f *Framework) SetParameterGroups(groups []ParameterGroup) error {
 			return err
 		}
 	}
+	if f.cfg.GroupDetection && f.cd != nil {
+		f.cd.groups = newGroupIndex(groups)
+	}
 	return nil
+}
+
+// GroupDetection informa se a detecção guiada por ParameterGroups está ligada.
+func (f *Framework) GroupDetection() bool { return f.cfg.GroupDetection }
+
+// notifyGuidanceChange avisa o handler de E2 Guidance Modification.
+func (f *Framework) notifyGuidanceChange(cell string) {
+	if f.onGuidanceChange != nil {
+		f.onGuidanceChange(cell)
+	}
 }
 
 // validateParameterGroups confere nomes, duplicidades e tamanhos dos PGs.

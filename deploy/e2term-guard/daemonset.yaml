@@ -1,0 +1,61 @@
+# WP7 item 4 sem trocar o CNI: ver guard.sh. Aplicar:
+#   kubectl apply -f deploy/e2term-guard/daemonset.yaml
+# Remover (a cadeia iptables é apagada ao terminar):
+#   kubectl delete -f deploy/e2term-guard/daemonset.yaml
+# Bloqueia TODO pod do namespace ricxapp, inclusive xApps de outros projetos
+# (O-RAN_CMF_NORI) que enviem RIC Control direto: remova-o antes de rodá-los.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: iacm-e2term-guard
+  namespace: ricplt
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: iacm-e2term-guard
+rules:
+  - apiGroups: [""]
+    resources: [pods, services]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: iacm-e2term-guard
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: iacm-e2term-guard
+subjects:
+  - kind: ServiceAccount
+    name: iacm-e2term-guard
+    namespace: ricplt
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: iacm-e2term-guard
+  namespace: ricplt
+  labels: {app: iacm-e2term-guard}
+spec:
+  selector:
+    matchLabels: {app: iacm-e2term-guard}
+  template:
+    metadata:
+      labels: {app: iacm-e2term-guard}
+    spec:
+      serviceAccountName: iacm-e2term-guard
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      terminationGracePeriodSeconds: 10
+      tolerations: [{operator: Exists}]
+      containers:
+        - name: guard
+          image: 127.0.0.1:5001/iacm-e2term-guard:1.0.0
+          imagePullPolicy: Always
+          securityContext:
+            capabilities: {add: [NET_ADMIN, NET_RAW]}
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}

@@ -110,8 +110,18 @@ com um atuador local de teste.
 | `GET /ric/v1/cmf/conflicts` | Lista os sinais recentes de sobreposição, atribuição e contenção. |
 | `POST /ric/v1/cmf/intent/evidence` | Recebe observações autenticadas quando a identidade do observador está configurada. |
 | `GET /ric/v1/cmf/tables/{table}` | Consulta registros SDL, incluindo as tabelas históricas quando presentes. |
-| `GET /ric/v1/cmf/parametergroups` e `PUT /ric/v1/cmf/parametergroups` | Consulta e atualiza o catálogo de grupos para diagnóstico. O detector Intent-Aware usa o grupo de handover do `chord`. |
-| `POST /ric/v1/conflictmgr/e2guidance` | Responde HTTP 400 à orientação antiga sem valores-alvo. Envie a proposta completa a `/evaluate`. |
+| `GET /ric/v1/cmf/parametergroups` e `PUT /ric/v1/cmf/parametergroups` | Consulta e atualiza o catálogo de grupos. Com `controls.cmf.groupDetection: true`, a detecção indireta segue os grupos; desligada (padrão), usa o grupo de handover do `chord`. |
+| `POST /ric/v1/conflictmgr/e2guidance` | E2 Guidance (RICARCH §9.3.3.1): mesmo corpo de `/evaluate`; responde se a proposta conflita e, se der, um valor admitido (`recommendation`), sem alterar o estado do CM. |
+| `POST`/`DELETE /ric/v1/conflictmgr/e2guidance/subscriptions` | E2 Guidance Modification (§9.3.3.5): callback chamado quando uma decisão admitida muda a orientação de uma célula. |
+| `POST /ric/v1/conflictmgr/cms/{xapps,information,negotiations}` | E2 Conflict Mitigation Support (§9.3.3.6): o CM consulta xApps que declararam suporte e conduz a negociação indireta. |
+| `GET /ric/v1/cmf/metrics` | Métricas no formato do Prometheus. |
+| `POST /ric/v1/cmf/oauth/token` | OAuth 2.0 Client Credentials, só no listener mTLS. |
+| gRPC `E2_Control_API/E2ControlProc` | E2 Control da RICAPI §6.2.3 com imposição do veredito (`controls.cmf.e2control.enabled`). |
+
+Segurança (mTLS, autorização por xApp, OAuth 2.0, validação de faixa e taxa)
+e conformidade com as especificações O-RAN: ver
+[docs/conformidade/README.md](docs/conformidade/README.md) e a matriz gerada
+por `conformance/run.sh`.
 
 Exemplo NORI, com CIO em dB:
 

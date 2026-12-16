@@ -55,16 +55,30 @@ func (c *CRAgent) chooseWinner(actor string, conflicts []storedDecision, current
 	return current
 }
 
-func (c *CRAgent) decide(msg ControlMessage, overlap controlOverlap, registered, violating bool, now time.Time) (reason, winner string) {
-	return c.decideWithArbitration(msg, overlap, registered, violating, true, now)
+// actorStanding é o que o CR Agent sabe do ator no instante da decisão: se ele
+// já desviou do escopo na janela e quantas decisões dele foram aceitas para a
+// célula no ciclo. A avaliação somente leitura (guidance, pedidos atômicos)
+// informa aqui o efeito das propostas ainda não gravadas.
+type actorStanding struct {
+	deviated bool
+	accepted int
+}
+
+func (c *CRAgent) standing(actor, cell string) actorStanding {
+	db := &c.state.db
+	return actorStanding{deviated: !db.deviatedAt[actor].IsZero(), accepted: db.accepted[intentActorCell{actor, cell}]}
+}
+
+func (c *CRAgent) decide(msg ControlMessage, overlap controlOverlap, registered, violating bool, st actorStanding, now time.Time) (reason, winner string) {
+	return c.decideWithArbitration(msg, overlap, registered, violating, true, st, now)
 }
 
 func (c *CRAgent) decideCycle(msg ControlMessage, overlap controlOverlap, violating, arbitrate bool, now time.Time) (string, string) {
 	// Chord records missing registration as evidence.
-	return c.decideWithArbitration(msg, overlap, true, violating, arbitrate, now)
+	return c.decideWithArbitration(msg, overlap, true, violating, arbitrate, c.standing(msg.Source, msg.TargetCell), now)
 }
 
-func (c *CRAgent) decideWithArbitration(msg ControlMessage, overlap controlOverlap, registered, violating, arbitrate bool, now time.Time) (reason, winner string) {
+func (c *CRAgent) decideWithArbitration(msg ControlMessage, overlap controlOverlap, registered, violating, arbitrate bool, st actorStanding, now time.Time) (reason, winner string) {
 	state := &c.state.db
 	actor := msg.Source
 	key := intentActorCell{actor, msg.TargetCell}
@@ -77,7 +91,7 @@ func (c *CRAgent) decideWithArbitration(msg ControlMessage, overlap controlOverl
 		return "suspended", ""
 	case !registered:
 		return "unregistered_actor", ""
-	case !state.deviatedAt[actor].IsZero() && state.accepted[key] >= c.state.tuning.maxPerTarget:
+	case st.deviated && st.accepted >= c.state.tuning.maxPerTarget:
 		return "throttled", ""
 	}
 	if !arbitrate {

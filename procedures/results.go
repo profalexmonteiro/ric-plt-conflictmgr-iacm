@@ -24,6 +24,7 @@ import (
 
 	"conflict-manager/constants"
 	"conflict-manager/csvresults"
+	"conflict-manager/security"
 )
 
 const (
@@ -32,11 +33,11 @@ const (
 )
 
 // registerResults instala as rotas dos arquivos de resultados.
-func (a *API) registerResults(r RouteRegistrar) {
-	r(constants.URLResults, a.handleResultsInfo, http.MethodGet)
-	r(constants.URLResultsEvents, a.handleResultsEvents, http.MethodPost)
-	r(constants.URLResultsSamples, a.handleResultsSample, http.MethodPost)
-	r(constants.URLResultsRestart, a.handleResultsRestart, http.MethodPost)
+func (a *API) registerResults(p protectedRegistrar) {
+	p(constants.URLResults, security.OpResultsRead, a.handleResultsInfo, http.MethodGet)
+	p(constants.URLResultsEvents, security.OpResultsWrite, a.handleResultsEvents, http.MethodPost)
+	p(constants.URLResultsSamples, security.OpResultsWrite, a.handleResultsSample, http.MethodPost)
+	p(constants.URLResultsRestart, security.OpResultsWrite, a.handleResultsRestart, http.MethodPost)
 }
 
 // handleResultsInfo descreve a execução atual (diretório, arquivos, linhas).

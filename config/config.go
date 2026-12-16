@@ -20,6 +20,8 @@ import (
 
 	"conflict-manager/cmf"
 	"conflict-manager/csvresults"
+	"conflict-manager/e2control"
+	"conflict-manager/security"
 )
 
 // Backends do banco de dados do CMF.
@@ -84,6 +86,20 @@ type CMF struct {
 	Intent                   Intent               `json:"intent"`
 	HistorySize              *int                 `json:"historySize"`
 	ParameterGroups          []cmf.ParameterGroup `json:"parameterGroups"`
+	// GroupDetection liga a detecção guiada por ParameterGroups (WP6).
+	GroupDetection bool `json:"groupDetection"`
+	// Security são os controles do WG11 (WP1); modo off por padrão.
+	Security security.Config `json:"security"`
+	// E2Control é a E2_Control_API gRPC com imposição do veredito (WP7).
+	E2Control e2control.Config `json:"e2control"`
+	// Guidance restringe os callbacks de E2 Guidance Modification (WP2).
+	Guidance GuidanceConfig `json:"guidance"`
+}
+
+// GuidanceConfig configura as notificações de E2 Guidance Modification.
+type GuidanceConfig struct {
+	// CallbackHosts, se não vazio, lista os hosts aceitos nos callbacks.
+	CallbackHosts []string `json:"callbackHosts"`
 }
 
 // Intent configura o registro de escopos e a janela de evidências.
@@ -119,6 +135,9 @@ func Parse(raw interface{}) (Controls, error) {
 	}
 	if c.DB.Namespace == "" {
 		c.DB.Namespace = defaultNamespace
+	}
+	if err := c.CMF.Security.Validate(); err != nil {
+		return c, fmt.Errorf("controls.cmf.%w", err)
 	}
 	return c, nil
 }
@@ -213,5 +232,6 @@ func (c Controls) FrameworkConfig() cmf.Config {
 	if len(m.ParameterGroups) > 0 {
 		f.ParameterGroups = m.ParameterGroups
 	}
+	f.GroupDetection = m.GroupDetection
 	return f
 }

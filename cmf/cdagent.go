@@ -13,10 +13,16 @@ type Tracer func(step string, message interface{})
 // CDAgent detecta sobreposições e atribui a origem a partir das evidências.
 type CDAgent struct {
 	state *intentState
+	// groups, quando não é nil, liga a detecção indireta guiada pelas
+	// definições de ParameterGroups (WP6; ConMit §5.2.5). Com nil, vale a lista
+	// fixa dos três parâmetros de handover, como antes.
+	groups *groupIndex
 }
 
 type controlOverlap struct {
 	direct, indirect []storedDecision
+	// group é o Parameter Group que liga a decisão aos conflitos indiretos.
+	group string
 }
 
 type storedDecision struct {
@@ -110,8 +116,11 @@ func groupOrder(byGroup map[string][]groupChange, groups []ParameterGroup) []str
 
 // detect compares only the most recent admitted revision of each parameter.
 func (cd *CDAgent) detect(msg ControlMessage, value float64) controlOverlap {
+	if cd.groups != nil {
+		return cd.detectByGroups(msg, value)
+	}
 	a := cd.state
-	var overlap controlOverlap
+	overlap := controlOverlap{group: handoverGroup}
 	for _, param := range []string{"HOMeasurementOffset", "HOHysteresis", "HOTimeToTrigger"} {
 		d, exists := a.db.active[intentControlKey{param, msg.TargetCell}]
 		if !exists || d.msg.Source == msg.Source {
@@ -130,6 +139,84 @@ func (cd *CDAgent) detect(msg ControlMessage, value float64) controlOverlap {
 		}
 	}
 	return overlap
+}
+
+// detectByGroups deriva os conflitos indiretos das definições de
+// ParameterGroups: duas decisões sobre a mesma célula conflitam indiretamente
+// quando os parâmetros, diferentes, pertencem a um mesmo grupo (ConMit §5.2.5).
+// O conflito direto continua sendo o mesmo parâmetro com outro valor.
+func (cd *CDAgent) detectByGroups(msg ControlMessage, value float64) controlOverlap {
+	a := cd.state
+	var overlap controlOverlap
+	params := make([]string, 0, len(a.db.active))
+	for key := range a.db.active {
+		if key.cell == msg.TargetCell {
+			params = append(params, key.param)
+		}
+	}
+	sort.Strings(params)
+	for _, param := range params {
+		d := a.db.active[intentControlKey{param, msg.TargetCell}]
+		if d.msg.Source == msg.Source {
+			continue
+		}
+		if param == msg.TargetParameter {
+			prev, _ := parseFinite(d.msg.TargetValue)
+			if prev != value {
+				overlap.direct = append(overlap.direct, d)
+			}
+			continue
+		}
+		if g := cd.groups.shared(TargetCell, msg.TargetParameter, param); g != "" {
+			overlap.indirect = append(overlap.indirect, d)
+			if overlap.group == "" {
+				overlap.group = g
+			}
+		}
+	}
+	return overlap
+}
+
+// groupIndex responde, em O(1), a quais Parameter Groups cada parâmetro
+// pertence, por tipo de alvo e na ordem das definições.
+type groupIndex struct {
+	byParam map[string][]string // "<changeTarget>/<parâmetro>" -> grupos
+}
+
+func newGroupIndex(groups []ParameterGroup) *groupIndex {
+	idx := &groupIndex{byParam: make(map[string][]string)}
+	for _, g := range groups {
+		for _, p := range g.Parameters {
+			k := p.ChangeTarget + "/" + p.ParameterName
+			if n := len(idx.byParam[k]); n == 0 || idx.byParam[k][n-1] != g.GroupName {
+				idx.byParam[k] = append(idx.byParam[k], g.GroupName)
+			}
+		}
+	}
+	return idx
+}
+
+// has informa se o parâmetro aparece em algum grupo do tipo de alvo.
+func (g *groupIndex) has(target, param string) bool {
+	return g != nil && len(g.byParam[target+"/"+param]) > 0
+}
+
+// shared devolve o primeiro grupo, na ordem das definições, que contém os dois
+// parâmetros; "" se não houver.
+func (g *groupIndex) shared(target, a, b string) string {
+	if g == nil {
+		return ""
+	}
+	other := make(map[string]bool)
+	for _, name := range g.byParam[target+"/"+b] {
+		other[name] = true
+	}
+	for _, name := range g.byParam[target+"/"+a] {
+		if other[name] {
+			return name
+		}
+	}
+	return ""
 }
 
 func (cd *CDAgent) attribution(actor string) (string, float64) {

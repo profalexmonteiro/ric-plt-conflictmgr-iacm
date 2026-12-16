@@ -1,0 +1,26 @@
+# Overlay do modo enforce (SRCS SEC-CTL-NEAR-RT-1/-3/-6): aplicar depois dos
+# values de segurança gerados (deploy/pki/out/values-security.yaml), que trazem
+# a authz. Só troca o modo: todo cliente do CM precisa de certificado.
+#
+#   run_experiment.sh --cm-values ric-plt-conflictmgr-iacm/deploy/pki/out/values-security.yaml \
+#       --cm-values ric-plt-conflictmgr-iacm/deploy/pki/values-enforce.yaml \
+#       --cm-pki ric-plt-conflictmgr-iacm/deploy/pki/out \
+#       --cm-transport "xappmro=e2control xappmlb=e2control xappml=e2control xappfocused=e2control"
+#
+# Clientes e como se autenticam:
+#   - xApps MRO, MLB, ML, Focused: mTLS (attach-xapp.sh), E2 Control API ou
+#     HTTPS na porta 8445;
+#   - nori-cmf (ns-3, no host): --cmUrl=https://...:8445 com o certificado NS3
+#     (exige ns-3 compilado com libssl-dev);
+#   - run_experiment.sh: curl com o certificado Campaign (--cm-pki);
+#   - sdl-observer: listener de evidências próprio (8444), com mTLS;
+#   - Attacker: sem certificado de propósito (xApp não registrado): recusado.
+# Sondas de saúde (/ric/v1/health/*) não passam pelo controle de acesso.
+#
+# ranges continua vazio: uma faixa de valores mudaria os vereditos em relação
+# às campanhas sem segurança.
+conflictmgr:
+  controls:
+    cmf:
+      security:
+        mode: "enforce"

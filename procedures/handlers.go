@@ -15,6 +15,7 @@ import (
 	"conflict-manager/cmf"
 	"conflict-manager/constants"
 	"conflict-manager/csvresults"
+	"conflict-manager/security"
 )
 
 // maxBodyBytes limita o corpo de cada requisição (64 KiB).
@@ -41,28 +42,48 @@ type API struct {
 	// Results, quando não é nil, grava os arquivos CSV de resultados: as
 	// decisões permitidas aqui formam as colunas cio / hyst / ttt.
 	Results *csvresults.Recorder
+	// Guard aplica os controles de segurança do WG11 (WP1); nil equivale ao
+	// modo off.
+	Guard *security.Guard
+	// Guidance entrega as notificações de E2 Guidance Modification (WP2).
+	Guidance *GuidanceNotifier
+	// CMS é o E2 Conflict Mitigation Support (WP3).
+	CMS *CMSService
+	// Metrics expõe as métricas do pipeline (WP4).
+	Metrics *Metrics
 }
 
 // Register instala todas as rotas. As rotas de resultados só existem quando
-// Results não é nil.
+// Results não é nil. Cada rota passa pelo Guard (WP1): em modo off, sem efeito.
 func (a *API) Register(r RouteRegistrar) {
-	r(constants.URLControl, a.handleControl, http.MethodPost)
-	r(constants.URLEvaluate, a.handleControl, http.MethodPost)
-	r(constants.URLPMData, a.handlePMData, http.MethodPost)
+	p := func(path, op string, h http.HandlerFunc, method string) { r(path, a.protect(op, h), method) }
+	p(constants.URLControl, security.OpEvaluate, a.handleControl, http.MethodPost)
+	p(constants.URLEvaluate, security.OpEvaluate, a.handleControl, http.MethodPost)
+	p(constants.URLPMData, security.OpPMReport, a.handlePMData, http.MethodPost)
 	if !a.FW.CycleOnly() && a.IntentObserverURI != "" {
 		r("/ric/v1/cmf/intent/evidence", a.handleIntentEvidence, http.MethodPost)
 	}
-	r(constants.URLParameterGroups, a.handleGetGroups, http.MethodGet)
-	r(constants.URLParameterGroups, a.handlePutGroups, http.MethodPut)
-	r(constants.URLConflicts, a.handleConflicts, http.MethodGet)
+	p(constants.URLParameterGroups, security.OpRead, a.handleGetGroups, http.MethodGet)
+	p(constants.URLParameterGroups, security.OpConfigure, a.handlePutGroups, http.MethodPut)
+	p(constants.URLConflicts, security.OpRead, a.handleConflicts, http.MethodGet)
 	for _, t := range []string{cmf.TableRecentlyChangedParameters, cmf.TableParameterGroups,
 		cmf.TableRecentlyChangedParameterGroups, cmf.TableRANKPIDegradationOccurences} {
 		table := t // cópia por iteração, capturada pelo closure
-		r(constants.URLTables+table, func(w http.ResponseWriter, req *http.Request) { a.handleTable(w, req, table) }, http.MethodGet)
+		p(constants.URLTables+table, security.OpRead, func(w http.ResponseWriter, req *http.Request) { a.handleTable(w, req, table) }, http.MethodGet)
 	}
-	r(constants.URLE2Guidance, a.handleE2Guidance, http.MethodPost)
+	p(constants.URLE2Guidance, security.OpE2Guidance, a.handleE2Guidance, http.MethodPost)
+	if a.Guidance != nil {
+		p(constants.URLE2GuidanceSubscriptions, security.OpE2Guidance, a.handleGuidanceSubscribe, http.MethodPost)
+		p(constants.URLE2GuidanceSubscriptions, security.OpE2Guidance, a.handleGuidanceUnsubscribe, http.MethodDelete)
+	}
+	if a.CMS != nil {
+		a.registerCMS(p)
+	}
+	if a.Metrics != nil {
+		p(constants.URLMetrics, security.OpRead, a.handleMetrics, http.MethodGet)
+	}
 	if a.Results != nil {
-		a.registerResults(r)
+		a.registerResults(p)
 	}
 }
 
@@ -181,7 +202,11 @@ func (a *API) handleControl(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
+	if !a.authorizeMessage(w, r, security.OpEvaluate, msg) {
+		return
+	}
 	v, err := a.FW.EvaluateControl(msg)
+	a.Metrics.observeVerdict("evaluate", v.Allowed, v.Reason, err)
 	if err != nil {
 		a.fail(w, err)
 		return

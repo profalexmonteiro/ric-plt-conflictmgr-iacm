@@ -21,9 +21,13 @@ data:
       "logger": {"level": {{ .Values.conflictmgr.logLevel }}},
       "controls": {{ .Values.conflictmgr.controls | toJson }}
     }
-  # O CM é acessado por REST e não troca mensagens RMR: tabela de rotas estática e vazia.
+  # Sem a E2 Control API o CM não envia RMR: tabela vazia. Com ela (WP7), o CM
+  # envia o RIC Control Request (12040) ao E2 Termination, endereçado pelo MEID.
   router.txt: |
     newrt|start
+    {{- if .Values.conflictmgr.controls.cmf.e2control.enabled }}
+    mse|12040|-1|{{ .Values.conflictmgr.e2control.e2termRmr }}
+    {{- end }}
     newrt|end
 ---
 apiVersion: v1
