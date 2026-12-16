@@ -21,6 +21,7 @@ import (
 	ies "conflict-manager/api/ricapi/e2iesv1"
 	common "conflict-manager/api/ricapi/ricapiiesv3"
 	"conflict-manager/cmf"
+	"conflict-manager/csvresults"
 	"conflict-manager/e2codec"
 	"conflict-manager/internal/testpki"
 	"conflict-manager/security"
@@ -399,5 +400,90 @@ func TestE2ControlAckInstancePool(t *testing.T) {
 		if _, inst := requestIDOf(t, pdu); inst < 65534 {
 			t.Fatalf("instance %d outside the block", inst)
 		}
+	}
+}
+
+type fakeRecorder struct {
+	mu        sync.Mutex
+	verdicts  []csvresults.Verdict
+	decisions []string
+	err       error
+}
+
+func (r *fakeRecorder) ObserveVerdict(v csvresults.Verdict) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.verdicts = append(r.verdicts, v)
+	return r.err
+}
+
+func (r *fakeRecorder) ObserveDecision(cell, parameter, value string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.decisions = append(r.decisions, cell+" "+parameter+"="+value)
+}
+
+// Todo veredito vai para a trilha de auditoria; só os controles com Success
+// mudam os parâmetros em vigor.
+func TestE2ControlRecordsVerdicts(t *testing.T) {
+	e := startWith(t, security.ModeEnforce, func(c *Config) { c.AwaitAck = true; c.AckTimeoutMs = 300 })
+	rec := &fakeRecorder{}
+	var failures int
+	e.srv.Results, e.srv.OnError = rec, func(error) { failures++ }
+	ctx := context.Background()
+	mro, focused := e.client(t, mroID), e.client(t, focusedID)
+	reply := func(success bool) func([]byte) {
+		return func(pdu []byte) {
+			r := e2codec.ControlResponse{Success: success, RANFunctionID: 300}
+			r.RequestorID, r.InstanceID = requestIDOf(t, pdu)
+			e.srv.HandleResponse(r)
+		}
+	}
+	check := func(step string, nv, nd int) {
+		t.Helper()
+		if len(rec.verdicts) != nv || len(rec.decisions) != nd {
+			t.Fatalf("%s: verdicts %+v, decisions %v", step, rec.verdicts, rec.decisions)
+		}
+	}
+
+	e.fwd.respond = reply(true)
+	if out, err := mro.E2ControlProc(ctx, request(t, 1, 300, e2codec.RANParameter{ID: 2, Value: 1500}, e2codec.RANParameter{ID: 3, Value: 80})); err != nil || out.GetE2ControlSuccess() == nil {
+		t.Fatalf("success: %v %v", out, err)
+	}
+	check("success", 2, 2)
+	if v := rec.verdicts[0]; v.Source != "MRO" || v.Cell != "1" || v.Parameter != "HOHysteresis" || v.Value != "1.5" || !v.Allowed {
+		t.Fatalf("verdict %+v", v)
+	}
+	if rec.decisions[1] != "1 HOTimeToTrigger=0.08" {
+		t.Fatal(rec.decisions)
+	}
+
+	// Recusa por conflito: os dois parâmetros bloqueados, nada em vigor.
+	if out, err := focused.E2ControlProc(ctx, request(t, 1, 300, e2codec.RANParameter{ID: 1, Value: 2000}, e2codec.RANParameter{ID: 2, Value: 4000})); err != nil || out.GetE2ControlReject() == nil {
+		t.Fatalf("reject: %v %v", out, err)
+	}
+	check("reject", 4, 2)
+	if a, b := rec.verdicts[2], rec.verdicts[3]; a.Allowed || b.Allowed || a.Reason != "rolled_back:1" || b.Reason == "" || b.Winner != "MRO" || b.Conflicts == 0 {
+		t.Fatalf("verdicts %+v %+v", a, b)
+	}
+
+	// Failure do E2 Node: o CM permitiu, mas o valor não entrou em vigor.
+	e.fwd.respond = reply(false)
+	if out, err := mro.E2ControlProc(ctx, request(t, 2, 300, e2codec.RANParameter{ID: 2, Value: 1500})); err != nil || out.GetE2ControlFailure() == nil {
+		t.Fatalf("failure: %v %v", out, err)
+	}
+	check("failure", 5, 2)
+	if !rec.verdicts[4].Allowed {
+		t.Fatalf("verdict %+v", rec.verdicts[4])
+	}
+
+	// Uma falha de gravação é relatada e não derruba o controle.
+	e.fwd.respond, rec.err = reply(true), errors.New("disk full")
+	if out, err := mro.E2ControlProc(ctx, request(t, 2, 300, e2codec.RANParameter{ID: 3, Value: 80})); err != nil || out.GetE2ControlSuccess() == nil {
+		t.Fatalf("recording failure: %v %v", out, err)
+	}
+	check("recording failure", 6, 3)
+	if failures != 1 {
+		t.Fatalf("%d failures reported", failures)
 	}
 }

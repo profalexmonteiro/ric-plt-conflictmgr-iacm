@@ -41,6 +41,7 @@ import (
 	ies "conflict-manager/api/ricapi/e2iesv1"
 	common "conflict-manager/api/ricapi/ricapiiesv3"
 	"conflict-manager/cmf"
+	"conflict-manager/csvresults"
 	"conflict-manager/e2codec"
 	"conflict-manager/security"
 )
@@ -142,6 +143,14 @@ type Observer interface {
 	ObserveE2Control(outcome string, elapsed time.Duration)
 }
 
+// Recorder grava a trilha de auditoria e os parâmetros em vigor nos arquivos
+// de resultados (*csvresults.Recorder satisfaz a interface), como a rota HTTP
+// /ric/v1/cmf/evaluate.
+type Recorder interface {
+	ObserveVerdict(v csvresults.Verdict) error
+	ObserveDecision(cell, parameter, value string)
+}
+
 // Server implementa e2v1.E2_Control_APIServer.
 type Server struct {
 	e2v1.UnimplementedE2_Control_APIServer
@@ -149,6 +158,11 @@ type Server struct {
 	Guard     *security.Guard
 	Forwarder Forwarder
 	Observer  Observer
+	// Results, quando não é nil, recebe um veredito por parâmetro avaliado e,
+	// nos controles com Success, os valores que entraram em vigor.
+	Results Recorder
+	// OnError, quando não é nil, recebe as falhas de gravação dos vereditos.
+	OnError   func(error)
 	cfg       Config
 	nodes     map[string]Node
 	params    map[uint64]Parameter
@@ -275,6 +289,7 @@ func (s *Server) handle(ctx context.Context, req *e2v1.E2ControlRequest) (*e2v1.
 	if err != nil {
 		return failureMsg(req, miscCause(ies.Cause_E2RelatedApiCause_CONTROL_PROCESSING_OVERLOAD)), "failure_cm", nil
 	}
+	s.recordVerdicts(msgs, verdict)
 	if !verdict.Allowed {
 		return rejectMsg(req, appCause(ies.Cause_E2RelatedApiCause_CONTROL_CONFLICT)), "reject_conflict:" + verdict.Reason, nil
 	}
@@ -316,11 +331,13 @@ func (s *Server) handle(ctx context.Context, req *e2v1.E2ControlRequest) (*e2v1.
 		return failureMsg(req, appCause(ies.Cause_E2RelatedApiCause_E2AP_PROCEDURE_TIMEOUT)), "failure_e2", nil
 	}
 	if !await {
+		s.recordDecisions(msgs)
 		return successMsg(req, nil), "success", nil
 	}
 	select {
 	case resp := <-wait:
 		if resp.Success {
+			s.recordDecisions(msgs)
 			return successMsg(req, resp.Outcome), "success_ack", nil
 		}
 		revoke()
@@ -331,6 +348,36 @@ func (s *Server) handle(ctx context.Context, req *e2v1.E2ControlRequest) (*e2v1.
 		// é descartada (HandleResponse devolve false).
 		revoke()
 		return failureMsg(req, appCause(ies.Cause_E2RelatedApiCause_E2AP_PROCEDURE_TIMEOUT)), "failure_ack_timeout", nil
+	}
+}
+
+// recordVerdicts grava o veredito do CR Agent sobre cada parâmetro do pedido.
+// Num pedido recusado, os parâmetros que não causaram a recusa também foram
+// bloqueados (o pedido é atômico): ficam com a razão not_evaluated ou
+// rolled_back. O veredito é gravado antes do envio ao E2 Node: uma falha
+// posterior (Failure) não muda a decisão do CM.
+func (s *Server) recordVerdicts(msgs []cmf.ControlMessage, set cmf.ControlSetVerdict) {
+	if s.Results == nil {
+		return
+	}
+	for i, v := range set.Verdicts {
+		m := msgs[i]
+		err := s.Results.ObserveVerdict(csvresults.Verdict{Source: m.Source, Cell: m.TargetCell,
+			Parameter: m.TargetParameter, Value: m.TargetValue, Allowed: v.Allowed, Reason: v.Reason,
+			Winner: v.Winner, Conflicts: len(v.Conflicts)})
+		if err != nil && s.OnError != nil {
+			s.OnError(err)
+		}
+	}
+}
+
+// recordDecisions atualiza os parâmetros em vigor da célula, depois do Success.
+func (s *Server) recordDecisions(msgs []cmf.ControlMessage) {
+	if s.Results == nil {
+		return
+	}
+	for _, m := range msgs {
+		s.Results.ObserveDecision(m.TargetCell, m.TargetParameter, m.TargetValue)
 	}
 }
 

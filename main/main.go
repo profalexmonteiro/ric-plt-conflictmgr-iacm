@@ -140,7 +140,7 @@ func main() {
 	startAPITLS(api, os.Getenv("IACM_API_TLS_LISTEN"), apiTLS)
 	var consumer rmrConsumer
 	if controls.CMF.E2Control.Enabled {
-		consumer.e2 = startE2Control(fw, guard, metrics, controls.CMF.E2Control, os.Getenv("IACM_E2CONTROL_LISTEN"), apiTLS)
+		consumer.e2 = startE2Control(fw, guard, metrics, rec, controls.CMF.E2Control, os.Getenv("IACM_E2CONTROL_LISTEN"), apiTLS)
 		if controls.CMF.E2Control.AwaitAck {
 			rtmgr, self := os.Getenv("IACM_RTMGR_URL"), os.Getenv("IACM_RMR_ENDPOINT")
 			if rtmgr == "" || self == "" {
@@ -251,8 +251,9 @@ func startAPITLS(api *procedures.API, address string, files security.TLSFiles) {
 	xapp.Logger.Info("CM API served with mutual TLS on %s (security mode %s)", address, api.Guard.Mode())
 }
 
-// startE2Control sobe a E2_Control_API gRPC (WP7).
-func startE2Control(fw *cmf.Framework, guard *security.Guard, metrics *procedures.Metrics, c e2control.Config, address string, files security.TLSFiles) *e2control.Server {
+// startE2Control sobe a E2_Control_API gRPC (WP7). rec pode ser nil (resultados
+// desligados).
+func startE2Control(fw *cmf.Framework, guard *security.Guard, metrics *procedures.Metrics, rec *csvresults.Recorder, c e2control.Config, address string, files security.TLSFiles) *e2control.Server {
 	if address == "" {
 		address = ":50051"
 	}
@@ -261,6 +262,10 @@ func startE2Control(fw *cmf.Framework, guard *security.Guard, metrics *procedure
 		fatal("Invalid E2 control configuration: %v", err)
 	}
 	srv.Observer = metrics
+	if rec != nil { // um *Recorder nil na interface não seria nil
+		srv.Results = rec
+		srv.OnError = func(err error) { xapp.Logger.Warn("CSV results: verdict not recorded: %v", err) }
+	}
 	g, err := e2control.NewGRPCServer(srv, files)
 	if err != nil {
 		fatal("Cannot configure the E2 control API: %v", err)
