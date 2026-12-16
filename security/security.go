@@ -191,6 +191,9 @@ type Principal struct {
 type Denial struct {
 	Status int
 	Reason string
+	// Kind é o tipo do evento de segurança (authentication_failure,
+	// authorization_failure, identity_mismatch, ...).
+	Kind string
 }
 
 func (d *Denial) Error() string { return d.Reason }
@@ -240,6 +243,16 @@ func (g *Guard) Mode() Mode { return g.cfg.Mode }
 
 // Tokens devolve o serviço de tokens (nil se desligado).
 func (g *Guard) Tokens() *TokenService { return g.tokens }
+
+// Registered informa se actor é o nome de um xApp da lista de autorização.
+func (g *Guard) Registered(actor string) bool {
+	for _, grant := range g.byID {
+		if grant.Actor == actor {
+			return true
+		}
+	}
+	return false
+}
 
 // Event registra um evento de segurança.
 func (g *Guard) Event(e Event) {
@@ -379,7 +392,7 @@ func (g *Guard) RecordInvalidInput(p Principal, op, detail string) {
 
 func (g *Guard) deny(p Principal, op string, status int, reason, kind string) *Denial {
 	g.Event(Event{Kind: kind, XAppID: p.XAppID, Actor: p.Actor, Remote: p.Remote, Operation: op, Detail: reason, Outcome: "denied"})
-	return &Denial{Status: status, Reason: reason}
+	return &Denial{Status: status, Reason: reason, Kind: kind}
 }
 
 func allows(list []string, v string) bool {

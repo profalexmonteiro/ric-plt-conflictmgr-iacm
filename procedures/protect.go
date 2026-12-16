@@ -12,6 +12,7 @@ import (
 
 	"conflict-manager/cmf"
 	"conflict-manager/constants"
+	"conflict-manager/csvresults"
 	"conflict-manager/security"
 )
 
@@ -39,6 +40,9 @@ func (a *API) protect(op string, h http.HandlerFunc) http.HandlerFunc {
 			d = a.Guard.Authorize(p, op)
 		}
 		if d != nil {
+			if op == security.OpEvaluate {
+				a.recordDeniedRequest(w, r, p, d)
+			}
 			a.deny(w, d)
 			return
 		}
@@ -56,6 +60,51 @@ func (a *API) deny(w http.ResponseWriter, d *security.Denial) {
 	writeJSON(w, d.Status, errorBody{Allowed: false, Error: d.Reason})
 }
 
+// unverifiedPrefix marca, na trilha de auditoria, quem usou sem certificado o
+// nome de um xApp registrado: a recusa não pode contar contra o verdadeiro.
+const unverifiedPrefix = "unverified:"
+
+// recordDeniedRequest grava a decisão de uma requisição recusada antes do
+// handler. Um corpo que não é uma mensagem de controle não gera linha (a
+// recusa já está no log de eventos de segurança).
+func (a *API) recordDeniedRequest(w http.ResponseWriter, r *http.Request, p security.Principal, d *security.Denial) {
+	if a.Results == nil {
+		return
+	}
+	var req evaluateRequest
+	if decode(w, r, &req) != nil {
+		return
+	}
+	if msg, err := req.toControlMessage(); err == nil && msg.Source != "" {
+		a.recordDenied(p, msg, d)
+	}
+}
+
+// recordDenied grava na trilha de auditoria (verdict_*.csv) uma decisão
+// recusada pelo Guard, com o tipo da recusa como razão: ela foi bloqueada como
+// uma decisão recusada pelo CR Agent. O ator é o do certificado; sem ele, o
+// nome declarado.
+func (a *API) recordDenied(p security.Principal, m cmf.ControlMessage, d *security.Denial) {
+	if a.Results == nil {
+		return
+	}
+	source := p.Actor
+	if source == "" {
+		source = m.Source
+		if a.Guard.Registered(source) {
+			source = unverifiedPrefix + source
+		}
+	}
+	cell := m.TargetCell
+	if cell == "" {
+		cell = m.TargetKey()
+	}
+	if err := a.Results.ObserveVerdict(csvresults.Verdict{Source: source, Cell: cell,
+		Parameter: m.TargetParameter, Value: m.TargetValue, Reason: d.Kind}); err != nil {
+		a.Log.Warn("CSV results: verdict not recorded: %v", err)
+	}
+}
+
 // authorizeMessage confere o conteúdo de uma mensagem de controle: vínculo
 // entre source e certificado, escopo e faixa do valor (SEC-CTL-NEAR-RT-3C, -18).
 func (a *API) authorizeMessage(w http.ResponseWriter, r *http.Request, op string, m cmf.ControlMessage) bool {
@@ -65,6 +114,7 @@ func (a *API) authorizeMessage(w http.ResponseWriter, r *http.Request, op string
 	value, hasValue := parseValue(m.TargetValue)
 	if d := a.Guard.AuthorizeControl(principal(r), op, security.Control{Source: m.Source, Cell: m.TargetCell,
 		Parameter: m.TargetParameter, Value: value, HasValue: hasValue}); d != nil {
+		a.recordDenied(principal(r), m, d)
 		a.deny(w, d)
 		return false
 	}
